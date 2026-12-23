@@ -1,0 +1,12 @@
+[package]
+name = "qcf-app"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "QCFineReaderPDF"
+path = "src/main.rs"
+
+[dependencies]

@@ -1,0 +1,24 @@
+[workspace]
+resolver = "2"
+members = ["crates/qcf-pdf", "crates/qcf-image", "crates/qcf-ocr", "crates/qcf-export", "crates/qcf-cli", "crates/qcf-app"]
+
+[workspace.package]
+version = "0.0.1"
+edition = "2021"
+authors = ["Trương Quốc Cường"]
+publish = false
+
+[workspace.dependencies]
+qcf-ocr = { path = "crates/qcf-ocr" }
+anyhow = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+clap = { version = "4", features = ["derive"] }
+
+# Tối ưu cả bản dev: bộ đo chạy chung hồ sơ này, đỡ dựng hai lần
+[profile.dev]
+opt-level = 2
+debug = 1
+[profile.release]
+lto = "thin"
+strip = true

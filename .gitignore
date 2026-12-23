@@ -1,0 +1,16 @@
+/target/
+/cong_cu/
+/model/
+/mau/
+/mau_tong_hop/
+/tai_ve/
+/ket_qua/
+/dong_goi/
+*.pdf
+*.dll
+*.exe
+*.onnx
+*.pth
+*.traineddata
+*.zip
+*.bundle

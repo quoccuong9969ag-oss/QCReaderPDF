@@ -1,0 +1,9 @@
+[package]
+name = "qcf-ocr"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde.workspace = true

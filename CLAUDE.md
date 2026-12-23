@@ -1,0 +1,45 @@
+# QCFineReaderPDF
+Người viết: Trương Quốc Cường (ghi trong Cargo.toml và mục Giới thiệu của app).
+App Windows 10 LTSC 21H2 64-bit, Rust + Win32, portable, chạy hoàn toàn offline.
+Máy đích: Intel i3-7020U, RAM 8 GB, không có GPU rời. OCR chạy bằng CPU.
+Người dùng không biết lập trình: báo cáo bằng tiếng Việt, ngắn gọn.
+
+## Thứ tự ưu tiên khi phải chọn
+1. Độ chính xác khi đọc từ, dấu tiếng Việt và số liệu.
+2. Hiệu năng. Không được đánh đổi độ chính xác.
+3. Giao diện gọn nhẹ nhất có thể.
+
+## Tự làm việc
+- Làm liên tục từ giai đoạn 0 đến 10. Đạt cổng tự kiểm thì sang giai đoạn sau, không hỏi.
+- Tự sửa lỗi: tái hiện bằng test, tìm nguyên nhân gốc, sửa, chạy lại toàn bộ.
+- Chỉ dừng để hỏi khi phải đổi kế hoạch, đổi tính năng, hoặc hạ chỉ tiêu độ chính xác.
+- Không nới test, không xóa ca lỗi, không sửa bản chữ chuẩn để qua cổng.
+- Sau mỗi giai đoạn, cập nhật NHAT_KY.md: đã làm gì, số đo, lỗi còn lại, việc kế tiếp.
+- Chỉ đọc, ghi, xóa trong thư mục dự án và thư mục sao lưu.
+
+## Bắt buộc
+- Không ghi đè file PDF gốc. Luôn lưu ra file mới.
+- App không gửi dữ liệu ra mạng.
+- Không đưa tài liệu mẫu, model, DLL, file .exe vào Git. Dùng .gitignore.
+- Không tự sửa số, số lô, ngày, hàm lượng. Hai engine lệch nhau thì đánh dấu.
+- Vùng có chữ mà không đọc được phải có cảnh báo.
+- Giữ nguyên dấu thập phân như bản gốc (0,9 và 0.9 không đổi qua lại).
+- Kiểm tra giấy phép của mọi thư viện và model trước khi thêm.
+
+## Giao diện
+- Một cửa sổ, một hàng nút, control có sẵn của Windows. Không ribbon, không hiệu ứng.
+- Không thêm thư viện giao diện. OCR chạy ở luồng riêng, có tiến độ và nút Hủy.
+
+## Git trong lúc làm
+- Chỉ commit và gắn tag trên máy. KHÔNG tạo repo GitHub, KHÔNG push trước bản cuối.
+- SemVer: sửa lỗi = PATCH, tính năng = MINOR. Cập nhật CHANGELOG.md bằng tiếng Việt.
+- Sau mỗi giai đoạn, tạo `git bundle` vào thư mục sao lưu ngoài dự án.
+
+## Bản cuối v1.0.0
+1. Chạy lại mọi cổng tự kiểm. Còn mục bắt buộc chưa đạt thì chưa phát hành.
+2. Dùng `gh` tạo repo private QCFineReaderPDF, push toàn bộ commit và tag.
+   Không force-push, không viết lại lịch sử.
+3. Tạo Release v1.0.0 kèm file .zip portable và mã SHA-256.
+4. Tải bản .zip từ Release về thư mục tạm, giải nén, chạy smoke test.
+5. Chỉ khi bước 4 đạt: dọn file thừa và source trên máy, giữ lại app và runtime cần thiết.
+   Không xóa thư mục `mau` và bản sao lưu.

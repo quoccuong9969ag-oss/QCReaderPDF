@@ -1,0 +1,10 @@
+[
+ {"ten":"7zr.exe","url":"https://github.com/ip7z/7zip/releases/download/26.06/7zr.exe","sha256":"e80db2dad715a6c5adabe292d31ed54e11f4e9b99ca349827b50573b175891bc","giay_phep":"LGPL-2.1 (chỉ dùng lúc dựng)"},
+ {"ten":"7z-x64.exe","url":"https://github.com/ip7z/7zip/releases/download/26.06/7z2606-x64.exe","sha256":"9b697f65ecc2d9b0152f5ee96d72dde522a7827690349d9307935dacf40f42ec","giay_phep":"LGPL-2.1 (chỉ dùng lúc dựng)"},
+ {"ten":"tesseract-setup.exe","url":"https://github.com/tesseract-ocr/tesseract/releases/download/5.5.6/tesseract-ocr-w64-setup-5.5.6.20261219.exe","sha256":"094084a2c183be3b2d834ae5e15a942ebb85695ea164b1364e50d650c931d7e8","giay_phep":"Apache-2.0"},
+ {"ten":"pdfium.tgz","url":"https://github.com/bblanchon/pdfium-binaries/releases/download/chromium/8179/pdfium-win-x64.tgz","sha256":"836a77c9053f624839c66010cddea7b675628a36b8831d2330178bb169d241b6","giay_phep":"BSD-3-Clause / Apache-2.0"},
+ {"ten":"onnxruntime.zip","url":"https://github.com/microsoft/onnxruntime/releases/download/v1.32.0/onnxruntime-win-x64-1.32.0.zip","sha256":"aaa1d04fcf86bd31e84b90bc0cbde80e632bd0720dcc5d8ba05c4fe45c09d127","giay_phep":"MIT"},
+ {"ten":"uv.zip","url":"https://github.com/astral-sh/uv/releases/download/0.14.0/uv-x86_64-pc-windows-msvc.zip","sha256":"4599e5fcab7f4eb1c1524c2ead0a95f825971b5d32015cdc22477193b4b7e27f","giay_phep":"MIT / Apache-2.0 (chỉ dùng lúc dựng)"},
+ {"ten":"vie.traineddata","url":"https://raw.githubusercontent.com/tesseract-ocr/tessdata_best/e12c65a915945e4c28e237a9b52bc4a8f39a0cec/vie.traineddata","sha256":"b6b49293d95d0b6dbd8780174627e82c75be957b6f4ed9862155540d6b00bb45","giay_phep":"Apache-2.0"},
+ {"ten":"vgg_transformer.pth","url":"https://vocr.vn/data/vietocr/vgg_transformer.pth","sha256":"380512193a8b6cbf6fad80deacdc9b6939d10d473d199892fc6408d13775ea59","giay_phep":"Apache-2.0 (theo repo pbcquoc/vietocr)"}
+]
