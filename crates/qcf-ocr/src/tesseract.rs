@@ -1,9 +1,10 @@
-//! Gọi tesseract.exe trên một tệp TIFF nhiều trang, mỗi trang là một dòng chữ.
+//! Gọi tesseract.exe trên một ảnh TIFF nhiều trang, mỗi trang là một dòng chữ.
 use crate::CongCu;
 use anyhow::{bail, Context, Result};
 use image::GrayImage;
 use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::io::{Cursor, Read, Write};
+use std::sync::atomic::Ordering;
 
 #[derive(Debug, Clone)]
 pub struct TuT {
@@ -12,8 +13,6 @@ pub struct TuT {
     pub hop: [f32; 4],
     pub tin: f32,
 }
-
-static SO: AtomicU32 = AtomicU32::new(0);
 
 pub fn doc(cc: &CongCu, anh: &[&GrayImage], luong: usize) -> Result<Vec<Vec<TuT>>> {
     if anh.is_empty() {
@@ -35,38 +34,53 @@ pub fn doc(cc: &CongCu, anh: &[&GrayImage], luong: usize) -> Result<Vec<Vec<TuT>
     Ok(ra)
 }
 
-struct XoaKhiXong(std::path::PathBuf);
-impl Drop for XoaKhiXong {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.0);
-    }
-}
-
 fn mot_lan(cc: &CongCu, anh: &[&GrayImage]) -> Result<Vec<Vec<TuT>>> {
-    let tep = XoaKhiXong(std::env::temp_dir().join(format!("qcf_{}_{}.tif", std::process::id(), SO.fetch_add(1, Ordering::Relaxed))));
-    {
-        let f = std::io::BufWriter::new(std::fs::File::create(&tep.0)?);
-        let mut t = tiff::encoder::TiffEncoder::new(f)?;
-        for a in anh {
-            t.write_image::<tiff::encoder::colortype::Gray8>(a.width(), a.height(), a.as_raw())?;
-        }
+    let mut tep = Cursor::new(vec![]);
+    let mut t = tiff::encoder::TiffEncoder::new(&mut tep)?;
+    for a in anh {
+        t.write_image::<tiff::encoder::colortype::Gray8>(a.width(), a.height(), a.as_raw())?;
     }
+    let tep = tep.into_inner();
     let mut l = Command::new(&cc.tesseract);
-    l.arg(&tep.0).arg("stdout").arg("--tessdata-dir").arg(&cc.model);
+    // Ảnh đi qua ống dẫn và thư mục model là thư mục hiện hành: không để lại file tạm,
+    // và tesseract.exe không phải nhận đường dẫn có dấu, thứ nó đọc sai trên Windows
+    l.args(["stdin", "stdout", "--tessdata-dir", "."]).current_dir(&cc.model);
     l.args(["-l", "vie", "--oem", "1", "--psm", "7", "--dpi", "300"]);
     l.args(["-c", "tessedit_create_tsv=1"]);
-    l.env("OMP_THREAD_LIMIT", "1").stdin(Stdio::null());
+    l.env("OMP_THREAD_LIMIT", "1").stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
         l.creation_flags(0x0800_0000); // không hiện cửa sổ lệnh
     }
-    let r = l.output().with_context(|| format!("Không chạy được {}", cc.tesseract.display()))?;
-    if !r.status.success() {
-        bail!("Tesseract lỗi: {}", String::from_utf8_lossy(&r.stderr));
+    let mut con = l.spawn().with_context(|| format!("Không chạy được {}", cc.tesseract.display()))?;
+    let (mut vao, mut ra1, mut ra2) = (con.stdin.take().unwrap(), con.stdout.take().unwrap(), con.stderr.take().unwrap());
+    let ghi = std::thread::spawn(move || vao.write_all(&tep));
+    let doc1 = std::thread::spawn(move || {
+        let mut v = vec![];
+        ra1.read_to_end(&mut v).map(|_| v)
+    });
+    let doc2 = std::thread::spawn(move || {
+        let mut v = vec![];
+        ra2.read_to_end(&mut v).map(|_| v)
+    });
+    let kq = loop {
+        if let Some(k) = con.try_wait()? {
+            break k;
+        }
+        if crate::HUY.load(Ordering::Relaxed) {
+            let _ = con.kill();
+            let _ = con.wait();
+            bail!(crate::DA_HUY);
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    };
+    let (chu, bao) = (doc1.join().unwrap()?, doc2.join().unwrap()?);
+    if !kq.success() || ghi.join().unwrap().is_err() {
+        bail!("Tesseract lỗi: {}", String::from_utf8_lossy(&bao));
     }
     let mut ra = vec![vec![]; anh.len()];
-    for d in String::from_utf8_lossy(&r.stdout).lines() {
+    for d in String::from_utf8_lossy(&chu).lines() {
         let c: Vec<&str> = d.split('\t').collect();
         if c.len() < 12 || c[0] != "5" || c[11].trim().is_empty() {
             continue;

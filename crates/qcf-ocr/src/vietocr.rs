@@ -65,6 +65,9 @@ impl VietOcr {
                 .map_err(loi)?
                 .with_intra_threads(luong)
                 .map_err(loi)?
+                // Không quay vòng chờ việc: để CPU cho Tesseract đang chạy song song
+                .with_config_entry("session.intra_op.allow_spinning", "0")
+                .map_err(loi)?
                 .commit_from_file(cc.model.join(ten))
                 .map_err(loi)
                 .with_context(|| format!("Không nạp được {ten}"))
@@ -109,6 +112,9 @@ impl VietOcr {
         let mut ra = vec![(String::new(), vec![]); anh.len()];
         for (w, ds) in theo_rong {
             for lo in ds.chunks(8) {
+                if crate::HUY.load(std::sync::atomic::Ordering::Relaxed) {
+                    anyhow::bail!(crate::DA_HUY);
+                }
                 let mut x = Array4::<f32>::zeros((lo.len(), 3, CAO as usize, w as usize));
                 for (n, &i) in lo.iter().enumerate() {
                     let r = imageops::resize(anh[i], w, CAO, imageops::FilterType::Lanczos3);

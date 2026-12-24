@@ -10,6 +10,10 @@ pub mod ghep;
 pub mod tesseract;
 pub mod vietocr;
 
+/// Đặt true để dừng trang đang đọc; `doc_trang` trả về lỗi `DA_HUY`.
+pub static HUY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+pub const DA_HUY: &str = "Đã hủy";
+
 /// [x0, y0, x1, y1] theo điểm ảnh của ảnh trang gốc.
 pub type Hop = [f32; 4];
 
@@ -81,7 +85,7 @@ impl CongCu {
     /// Trong bản portable mọi thứ nằm cạnh file chạy. Khi phát triển, tìm trong thư mục dự án.
     pub fn tim() -> Self {
         let canh = std::env::current_exe().ok().and_then(|p| p.parent().map(Path::to_path_buf)).unwrap_or_default();
-        let chon = |ds: &[PathBuf]| ds.iter().find(|p| p.exists()).cloned().unwrap_or_else(|| ds[0].clone());
+        let chon = |ds: &[PathBuf]| ds.iter().find(|p| p.exists()).map(|p| std::path::absolute(p).unwrap_or_else(|_| p.clone())).unwrap_or_else(|| ds[0].clone());
         if cfg!(windows) {
             Self {
                 tesseract: chon(&[canh.join("tesseract/tesseract.exe"), "cong_cu/tesseract/tesseract.exe".into()]),

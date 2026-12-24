@@ -58,6 +58,7 @@ ham! {
     FPDFPage_GenerateContent(P) -> c_int;
     FPDFPage_CountObjects(P) -> c_int;
     FPDFPage_GetObject(P, c_int) -> P;
+    FPDFImageObj_GetImagePixelSize(P, *mut c_uint, *mut c_uint) -> c_int;
     FPDFPage_InsertObject(P, P);
     FPDFPage_InsertObjectAtIndex(P, P, usize) -> c_int;
     FPDFPage_RemoveObject(P, P) -> c_int;

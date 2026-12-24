@@ -187,6 +187,12 @@ impl TaiLieu {
 
     /// Vẽ trang ra điểm ảnh BGRA (32 bit, không khoảng đệm).
     pub fn ve_bgra(&self, i: usize, w: u32, h: u32) -> Result<Vec<u8>> {
+        self.ve_vung(i, w, h, 0, 0, w, h)
+    }
+
+    /// Vẽ trang ở cỡ `rong` x `cao` nhưng chỉ lấy khung w x h bắt đầu từ (x, y).
+    #[allow(clippy::too_many_arguments)]
+    pub fn ve_vung(&self, i: usize, rong: u32, cao: u32, x: i32, y: i32, w: u32, h: u32) -> Result<Vec<u8>> {
         let _g = self.pdf.giu();
         let t = self.trang(i)?;
         let (w, h) = (w.max(1), h.max(1));
@@ -198,7 +204,7 @@ impl TaiLieu {
                 bail!("Không đủ bộ nhớ để vẽ trang");
             }
             // FPDF_ANNOT: vẽ cả ghi chú và ô nhập liệu có sẵn
-            (f.FPDF_RenderPageBitmap)(b, t.p, 0, 0, w as c_int, h as c_int, 0, 1);
+            (f.FPDF_RenderPageBitmap)(b, t.p, -x, -y, rong.max(1) as c_int, cao.max(1) as c_int, 0, 1);
             (f.FPDFBitmap_Destroy)(b);
         }
         Ok(d)
@@ -337,6 +343,28 @@ impl TaiLieu {
                 LopChu::Tot
             })
         }
+    }
+
+    /// Độ phân giải của ảnh phủ gần kín trang, nếu có.
+    pub fn dpi_anh(&self, i: usize) -> Result<Option<f32>> {
+        let _g = self.pdf.giu();
+        let t = self.trang(i)?;
+        let f = self.h();
+        unsafe {
+            for k in 0..(f.FPDFPage_CountObjects)(t.p) {
+                let o = (f.FPDFPage_GetObject)(t.p, k);
+                if (f.FPDFPageObj_GetType)(o) != 3 {
+                    continue;
+                }
+                let (mut l, mut b, mut r, mut u, mut w, mut h) = (0f32, 0f32, 0f32, 0f32, 0, 0);
+                (f.FPDFPageObj_GetBounds)(o, &mut l, &mut b, &mut r, &mut u);
+                (f.FPDFImageObj_GetImagePixelSize)(o, &mut w, &mut h);
+                if (r - l) * (u - b) > 0.5 * t.rong * t.cao && w > 0 && h > 0 {
+                    return Ok(Some((w as f32 / (r - l)).max(h as f32 / (u - b)) * 72.0));
+                }
+            }
+        }
+        Ok(None)
     }
 
     /// Ghi ra PDF. Luôn ghi lại toàn bộ, không nối thêm vào bản cũ.
