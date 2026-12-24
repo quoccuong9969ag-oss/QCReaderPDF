@@ -52,6 +52,20 @@ pub struct DongSua {
     pub(crate) dt: Vec<c_int>,
 }
 
+/// Một đoạn văn gồm các dòng liền nhau.
+#[derive(Debug, Clone)]
+pub struct DoanSua {
+    pub dong: Vec<DongSua>,
+}
+impl DoanSua {
+    pub fn chu(&self) -> String {
+        self.dong.iter().map(|d| d.chu.as_str()).collect::<Vec<_>>().join(" ")
+    }
+    pub fn hop(&self) -> Hop {
+        self.dong.iter().map(|d| d.hop).reduce(|a, b| [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])]).unwrap_or_default()
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct KetQuaSua {
     /// Đã phải đổi sang font đi kèm vì font gốc thiếu chữ.
@@ -189,6 +203,40 @@ impl TaiLieu {
         (self.h().FPDFPageObj_SetFillColor)(o, m[0] as c_uint, m[1] as c_uint, m[2] as c_uint, 255);
     }
 
+    /// Font có sẵn trong file viết được `chu` hay không. Font nhúng thường chỉ còn những chữ đã dùng,
+    /// nên chỉ tin các chữ mà trang này đang viết bằng font đó, rồi viết thử và đọc lại.
+    unsafe fn font_goc_du(&self, t: &Trang, goc: P, chu: &str) -> bool {
+        let f = self.h();
+        let tp = (f.FPDFText_LoadPage)(t.p);
+        let mut co_san = std::collections::HashSet::new();
+        let mut khoang_trang = false;
+        for k in 0..(f.FPDFPage_CountObjects)(t.p) {
+            let o = (f.FPDFPage_GetObject)(t.p, k);
+            if (f.FPDFPageObj_GetType)(o) == 1 && (f.FPDFTextObj_GetFont)(o) == goc {
+                let s = self.chu_doi_tuong(o, tp);
+                khoang_trang |= s.trim().contains(' ');
+                co_san.extend(s.chars());
+            }
+        }
+        (f.FPDFText_ClosePage)(tp);
+        if !chu.chars().all(|c| co_san.contains(&c)) || (!khoang_trang && chu.contains(' ')) {
+            return false;
+        }
+        let o = (f.FPDFPageObj_CreateTextObj)(self.doc, goc, 10.0);
+        if o.is_null() {
+            return false;
+        }
+        (f.FPDFText_SetText)(o, rong16(chu).as_ptr());
+        (f.FPDFPageObj_SetMatrix)(o, &t.ma_tran_chu(20.0, 20.0, 1.0));
+        (f.FPDFPage_InsertObject)(t.p, o);
+        let tp = (f.FPDFText_LoadPage)(t.p);
+        let s = self.chu_doi_tuong(o, tp);
+        (f.FPDFText_ClosePage)(tp);
+        (f.FPDFPage_RemoveObject)(t.p, o);
+        (f.FPDFPageObj_Destroy)(o);
+        s.split_whitespace().eq(chu.split_whitespace())
+    }
+
     /// Thay chữ của một dòng. `cu` là dòng lấy từ `dong_sua` ngay trước đó. Chữ rỗng nghĩa là xóa dòng.
     pub fn sua_dong(&mut self, i: usize, cu: &DongSua, chu: &str) -> Result<KetQuaSua> {
         let chu = chu.trim();
@@ -208,20 +256,6 @@ impl TaiLieu {
                 let (mut co, mut m) = (0f32, MaTran::default());
                 (f.FPDFTextObj_GetFontSize)(ds[0], &mut co);
                 (f.FPDFPageObj_GetMatrix)(ds[0], &mut m);
-                // Font gốc chỉ chắc chắn có những chữ mà trang đã dùng với font đó
-                let tp = (f.FPDFText_LoadPage)(t.p);
-                let mut co_san = std::collections::HashSet::new();
-                let mut khoang_trang = false;
-                for k in 0..(f.FPDFPage_CountObjects)(t.p) {
-                    let o = (f.FPDFPage_GetObject)(t.p, k);
-                    if (f.FPDFPageObj_GetType)(o) == 1 && (f.FPDFTextObj_GetFont)(o) == goc {
-                        let s = self.chu_doi_tuong(o, tp);
-                        khoang_trang |= s.trim().contains(' ');
-                        co_san.extend(s.chars());
-                    }
-                }
-                (f.FPDFText_ClosePage)(tp);
-                let du = chu.chars().all(|c| co_san.contains(&c)) && (khoang_trang || !chu.contains(' '));
                 let tao = |fo: P| -> Option<P> {
                     let o = (f.FPDFPageObj_CreateTextObj)(self.doc, fo, co);
                     if o.is_null() {
@@ -236,24 +270,7 @@ impl TaiLieu {
                     }
                     Some(o)
                 };
-                let doc_lai = |o: P| {
-                    let tp = (f.FPDFText_LoadPage)(t.p);
-                    let s = self.chu_doi_tuong(o, tp);
-                    (f.FPDFText_ClosePage)(tp);
-                    s
-                };
-                let mut moi = None;
-                if du {
-                    if let Some(o) = tao(goc) {
-                        if doc_lai(o).split_whitespace().eq(chu.split_whitespace()) {
-                            moi = Some(o);
-                        } else {
-                            (f.FPDFPage_RemoveObject)(t.p, o);
-                            (f.FPDFPageObj_Destroy)(o);
-                        }
-                    }
-                }
-                let moi = match moi {
+                let moi = match self.font_goc_du(&t, goc, chu).then(|| tao(goc)).flatten() {
                     Some(o) => o,
                     None => {
                         if !Self::font_du_chu(chu) {
@@ -302,19 +319,143 @@ impl TaiLieu {
         let pdf = self.pdf.clone();
         let _g = pdf.giu();
         let fo = self.font_kem(kieu)?;
+        Ok(unsafe { self.do_rong_font(fo, chu, kieu.co) })
+    }
+
+    unsafe fn do_rong_font(&self, fo: P, chu: &str, co: f32) -> f32 {
         let f = self.h();
-        unsafe {
-            // Thêm hai chữ "n" làm mốc để khoảng trắng đầu cuối cũng được tính
-            let do_ = |s: &str| {
-                let o = (f.FPDFPageObj_CreateTextObj)(self.doc, fo, 100.0);
-                (f.FPDFText_SetText)(o, rong16(s).as_ptr());
-                let (mut l, mut b, mut r, mut u) = (0f32, 0f32, 0f32, 0f32);
-                (f.FPDFPageObj_GetBounds)(o, &mut l, &mut b, &mut r, &mut u);
-                (f.FPDFPageObj_Destroy)(o);
-                r - l
-            };
-            Ok((do_(&format!("n{chu}n")) - do_("nn")) * kieu.co / 100.0)
+        // Lấy chữ đầu làm mốc hai đầu để khoảng trắng đầu cuối cũng được tính
+        let m = chu.chars().find(|c| !c.is_whitespace()).unwrap_or('n');
+        let do_ = |s: &str| {
+            let o = (f.FPDFPageObj_CreateTextObj)(self.doc, fo, 100.0);
+            (f.FPDFText_SetText)(o, rong16(s).as_ptr());
+            let (mut l, mut b, mut r, mut u) = (0f32, 0f32, 0f32, 0f32);
+            (f.FPDFPageObj_GetBounds)(o, &mut l, &mut b, &mut r, &mut u);
+            (f.FPDFPageObj_Destroy)(o);
+            r - l
+        };
+        (do_(&format!("{m}{chu}{m}")) - do_(&format!("{m}{m}"))) * co / 100.0
+    }
+
+    /// Gom các dòng liền nhau, cùng kiểu chữ, cùng lề thành đoạn văn.
+    pub fn doan_sua(&self, i: usize) -> Result<Vec<DoanSua>> {
+        let mut ra: Vec<DoanSua> = vec![];
+        for d in self.dong_sua(i)? {
+            let co = d.kieu.co;
+            let khop = ra.iter_mut().rev().take(12).find(|p| {
+                let c = p.dong.last().unwrap();
+                let buoc = d.chan - c.chan;
+                let deu = p.dong.len() < 2 || (buoc - (c.chan - p.dong[p.dong.len() - 2].chan)).abs() < co * 0.25;
+                let trai = p.dong[1..].iter().map(|x| x.hop[0]).fold(f32::MAX, f32::min);
+                // Dòng thứ hai được phép lùi ra so với dòng đầu thụt vào
+                let cung_le = if p.dong.len() == 1 { d.hop[0] <= c.hop[0] + co * 0.5 && d.hop[0] > c.hop[0] - co * 5.0 } else { (d.hop[0] - trai).abs() < co * 0.5 };
+                // Dòng trước phải chạy gần hết bề ngang, không thì đoạn đã kết thúc
+                let phai = p.dong.iter().map(|x| x.hop[2]).fold(d.hop[2], f32::max);
+                let het = phai - c.hop[2] < (phai - c.hop[0]) * 0.2;
+                (c.kieu.co - co).abs() < 0.6 && c.kieu.ho == d.kieu.ho && buoc > co * 0.8 && buoc < co * 2.2 && deu && cung_le && het
+            });
+            match khop {
+                Some(p) => p.dong.push(d),
+                None => ra.push(DoanSua { dong: vec![d] }),
+            }
         }
+        Ok(ra)
+    }
+
+    /// Thay chữ của cả đoạn, tự xuống dòng trong bề ngang cũ. Xuống dòng trong `chu` được giữ.
+    /// Không đủ chỗ thì trả về lỗi và không thay đổi gì trên trang.
+    pub fn sua_doan(&mut self, i: usize, cu: &DoanSua, chu: &str) -> Result<KetQuaSua> {
+        let pdf = self.pdf.clone();
+        let _g = pdf.giu();
+        let (dau, k) = (&cu.dong[0], cu.dong[0].kieu);
+        let kem = self.font_kem(&k)?;
+        let t = self.trang(i)?;
+        let f = self.h();
+        let hop = cu.hop();
+        unsafe {
+            let ds: Vec<P> = cu.dong.iter().flat_map(|d| &d.dt).map(|&k| (f.FPDFPage_GetObject)(t.p, k)).collect();
+            if ds.iter().any(|o| o.is_null() || (f.FPDFPageObj_GetType)(*o) != 1) {
+                bail!("Trang đã thay đổi, hãy chọn lại đoạn");
+            }
+            let goc = (f.FPDFTextObj_GetFont)(ds[0]);
+            let phang = chu.split_whitespace().collect::<Vec<_>>().join(" ");
+            let thay_font = !phang.is_empty() && !self.font_goc_du(&t, goc, &phang);
+            if thay_font && !Self::font_du_chu(&phang) {
+                bail!("Có ký tự mà font đi kèm không hỗ trợ");
+            }
+            let fo = if thay_font { kem } else { goc };
+            // Xuống dòng
+            let le = cu.dong[1..].iter().map(|d| d.hop[0]).fold(f32::MAX, f32::min).min(dau.hop[0]);
+            let thut = if cu.dong.len() > 1 { dau.hop[0] - le } else { 0.0 };
+            // Chữ đo hơi dài hơn hộp vì tính cả khoảng trống hai bên chữ
+            let rong = hop[2] - le + k.co * 0.15;
+            let mut dong: Vec<(f32, String)> = vec![];
+            for (n, p) in chu.split('\n').filter(|p| !p.trim().is_empty()).enumerate() {
+                let mut x = if n == 0 { thut } else { 0.0 };
+                let mut d = String::new();
+                for w in p.split_whitespace() {
+                    let thu = if d.is_empty() { w.to_string() } else { format!("{d} {w}") };
+                    if self.do_rong_font(fo, &thu, k.co) + x > rong {
+                        if d.is_empty() {
+                            bail!("Từ \"{w}\" dài hơn bề ngang của đoạn");
+                        }
+                        dong.push((x, std::mem::replace(&mut d, w.to_string())));
+                        x = 0.0;
+                    } else {
+                        d = thu;
+                    }
+                }
+                dong.push((x, d));
+            }
+            // Khoảng cách dòng theo đoạn cũ
+            let buoc = if cu.dong.len() > 1 { (cu.dong[cu.dong.len() - 1].chan - dau.chan) / (cu.dong.len() - 1) as f32 } else { k.co * 1.2 };
+            if !dong.is_empty() {
+                let day = dau.chan + buoc * (dong.len() - 1) as f32 + k.co * 0.25;
+                let cho = self.cho_trong(&t, &ds, hop);
+                if day > cho.max(hop[3]) {
+                    bail!("Thiếu chỗ: đoạn mới cần {} dòng, chỗ trống bên dưới chỉ đủ {} dòng. Hãy rút ngắn chữ.", dong.len(), ((cho.max(hop[3]) - k.co * 0.25 - dau.chan) / buoc) as i32 + 1);
+                }
+            }
+            let mut rong_moi = 0f32;
+            for (n, (x, s)) in dong.iter().enumerate() {
+                let o = (f.FPDFPageObj_CreateTextObj)(self.doc, fo, k.co);
+                (f.FPDFText_SetText)(o, rong16(s).as_ptr());
+                (f.FPDFPageObj_SetMatrix)(o, &t.ma_tran_chu(le + x, dau.chan + buoc * n as f32, 1.0));
+                self.dat_mau(o, k.mau);
+                if (f.FPDFPage_InsertObjectAtIndex)(t.p, o, dau.dt[0] as usize + n) == 0 {
+                    (f.FPDFPage_InsertObject)(t.p, o);
+                }
+                rong_moi = rong_moi.max(self.do_rong_font(fo, s, k.co));
+            }
+            for o in ds {
+                (f.FPDFPage_RemoveObject)(t.p, o);
+                (f.FPDFPageObj_Destroy)(o);
+            }
+            self.sinh_noi_dung(&t)?;
+            Ok(KetQuaSua { thay_font, rong_cu: hop[2] - hop[0], rong_moi })
+        }
+    }
+
+    /// Mép trên của nội dung gần nhất nằm dưới `hop`, không tính các đối tượng trong `tru`.
+    unsafe fn cho_trong(&self, t: &Trang, tru: &[P], hop: Hop) -> f32 {
+        let f = self.h();
+        let mut cho = t.cao - 20.0;
+        for k in 0..(f.FPDFPage_CountObjects)(t.p) {
+            let o = (f.FPDFPage_GetObject)(t.p, k);
+            if tru.contains(&o) {
+                continue;
+            }
+            let h = self.hop_dt(t, o);
+            // Nền, khung bao quanh đoạn: chỉ giới hạn ở mép dưới của khung
+            if h[1] <= hop[1] + 1.0 && h[3] >= hop[3] - 1.0 && h[0] <= hop[0] + 1.0 && h[2] >= hop[2] - 1.0 {
+                cho = cho.min(h[3]);
+                continue;
+            }
+            if h[0] < hop[2] && h[2] > hop[0] && h[3] > hop[3] {
+                cho = cho.min(h[1]);
+            }
+        }
+        cho
     }
 
     /// Phủ một mảng màu lên vùng `hop` và xóa lớp chữ ẩn (chữ OCR) nằm trong đó.

@@ -137,3 +137,41 @@ fn do_rong_chu() {
     let that = t.them_chu(0, 72.0, 300.0, "Trân trọng", &k).unwrap();
     assert!((w - that).abs() < 2.5, "{w} {that}");
 }
+
+/// Trang có một đoạn ba dòng và một dòng khác nằm dưới, cách `cach` điểm.
+fn co_doan(cach: f32) -> TaiLieu {
+    let mut t = pdf().moi();
+    trang_trong(&mut t);
+    let k = Kieu { ho: 1, co: 12.0, ..Default::default() };
+    for (n, s) in ["Người lao động nghỉ ốm có giấy của bệnh viện", "được hưởng lương theo quy định hiện hành của", "công ty kể từ ngày ký."].iter().enumerate() {
+        t.them_chu(0, 72.0, 100.0 + 15.0 * n as f32, s, &k).unwrap();
+    }
+    t.them_chu(0, 72.0, 130.0 + cach, "Nội dung bên dưới", &k).unwrap();
+    mo_lai(&t)
+}
+
+#[test]
+fn sua_doan_tu_xuong_dong() {
+    let mut t = co_doan(60.0);
+    let d = t.doan_sua(0).unwrap();
+    assert_eq!((d.len(), d[0].dong.len()), (2, 3), "{d:?}");
+    let moi = format!("{} Bổ sung: trường hợp nghỉ quá ba ngày phải báo trước cho phòng nhân sự.", d[0].chu());
+    t.sua_doan(0, &d[0], &moi).unwrap();
+    let t = mo_lai(&t);
+    let m = t.doan_sua(0).unwrap();
+    assert_eq!((m[0].chu(), m[1].chu()), (moi, "Nội dung bên dưới".into()));
+    assert!(m[0].dong.len() >= 4 && m[0].hop()[2] <= d[0].hop()[2] + 3.0);
+    assert!(m[0].hop()[3] <= m[1].hop()[1], "đè lên nội dung bên dưới");
+    let b: Vec<f32> = m[0].dong.windows(2).map(|w| w[1].chan - w[0].chan).collect();
+    assert!(b.iter().all(|b| (b - 15.0).abs() < 0.3), "{b:?}");
+}
+
+#[test]
+fn thieu_cho_thi_bao_va_khong_doi_gi() {
+    let mut t = co_doan(28.0);
+    let d = t.doan_sua(0).unwrap();
+    let truoc = chu(&t, 0);
+    let loi = t.sua_doan(0, &d[0], &"dài thêm nhiều chữ nữa ".repeat(20)).unwrap_err().to_string();
+    assert!(loi.contains("Thiếu chỗ"), "{loi}");
+    assert_eq!(chu(&mo_lai(&t), 0), truoc);
+}
