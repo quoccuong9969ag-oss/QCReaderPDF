@@ -6,3 +6,6 @@ authors.workspace = true
 publish.workspace = true
 
 [dependencies]
+anyhow.workspace = true
+image = "0.25"
+pdfium-render = { version = "=0.9.8", default-features = false, features = ["pdfium_8179", "image_025", "thread_safe"] }

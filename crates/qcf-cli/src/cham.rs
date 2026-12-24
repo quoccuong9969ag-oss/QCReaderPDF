@@ -219,6 +219,102 @@ pub fn cham(chuan: &Chuan, kq: &KetQuaTrang) -> Diem {
     r
 }
 
+/// Các mảnh dòng của một trang, theo thứ tự đọc: (chữ số từ, tâm y, cao).
+fn manh_dong(k: &KetQuaTrang) -> Vec<Vec<usize>> {
+    let mut m: std::collections::BTreeMap<usize, Vec<usize>> = Default::default();
+    for (i, t) in k.tu.iter().enumerate() {
+        m.entry(t.dong).or_default().push(i);
+    }
+    m.into_values().collect()
+}
+
+pub fn thanh_chu(k: &KetQuaTrang) -> String {
+    manh_dong(k).iter().map(|d| d.iter().map(|&i| k.tu[i].c.as_str()).collect::<Vec<_>>().join(" ") + "\n").collect()
+}
+
+/// Chấm khi bản chuẩn chỉ có chữ. Mỗi dòng chuẩn ghép với một mảnh dòng, hoặc vài mảnh liền nhau cùng hàng,
+/// có ít lỗi nhất. Dòng đọc được mà không có trong bản chuẩn thì bỏ qua.
+pub fn cham_dong(chuan: &[&str], trang: &[KetQuaTrang]) -> (Diem, Vec<(String, String, usize)>) {
+    // Ứng viên: danh sách (trang, các từ), kèm các mảnh đã dùng
+    let mut uv: Vec<(usize, Vec<usize>, Vec<usize>)> = vec![];
+    for (p, k) in trang.iter().enumerate() {
+        let m = manh_dong(k);
+        let hop = |d: &Vec<usize>| {
+            d.iter().map(|&i| k.tu[i].hop).reduce(|a, b| [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])]).unwrap()
+        };
+        let h: Vec<Hop> = m.iter().map(hop).collect();
+        for i in 0..m.len() {
+            let (mut tu, mut dung) = (m[i].clone(), vec![i]);
+            uv.push((p, tu.clone(), dung.clone()));
+            let mut cuoi = i;
+            for _ in 0..4 {
+                let ke = (0..m.len())
+                    .filter(|j| !dung.contains(j) && h[*j][0] > h[cuoi][2] - 5.0)
+                    .filter(|&j| h[j][3].min(h[i][3]) - h[j][1].max(h[i][1]) > 0.5 * (h[j][3] - h[j][1]).min(h[i][3] - h[i][1]))
+                    .min_by(|&a, &b| h[a][0].total_cmp(&h[b][0]));
+                let Some(j) = ke else { break };
+                tu.extend(&m[j]);
+                dung.push(j);
+                cuoi = j;
+                uv.push((p, tu.clone(), dung.clone()));
+            }
+        }
+    }
+    let noi = |p: usize, d: &[usize]| d.iter().map(|&i| trang[p].tu[i].c.as_str()).collect::<Vec<_>>().join(" ");
+    let chu: Vec<String> = uv.iter().map(|(p, d, _)| noi(*p, d)).collect();
+    let mut gia = vec![];
+    for (i, c) in chuan.iter().enumerate() {
+        for (j, b) in chu.iter().enumerate() {
+            let (n, m) = (c.chars().count(), b.chars().count());
+            if n.abs_diff(m) * 2 <= n.max(4) {
+                gia.push((loi_ky_tu(c, b).0, i, j));
+            }
+        }
+    }
+    gia.sort();
+    let mut chon = vec![None; chuan.len()];
+    let mut dung: std::collections::HashSet<(usize, usize)> = Default::default();
+    for (l, i, j) in gia {
+        let (p, _, m) = &uv[j];
+        if chon[i].is_none() && l * 2 <= chuan[i].chars().count() && m.iter().all(|k| !dung.contains(&(*p, *k))) {
+            chon[i] = Some(j);
+            dung.extend(m.iter().map(|&k| (*p, k)));
+        }
+    }
+    let mut r = Diem { danh_dau: trang.iter().flat_map(|t| &t.tu).filter(|t| t.nghi).count(), ..Default::default() };
+    let mut cap = vec![];
+    for (i, c) in chuan.iter().enumerate() {
+        let a: Vec<&str> = c.split_whitespace().collect();
+        let (b, nghi): (Vec<&str>, Vec<bool>) = match chon[i] {
+            Some(j) => uv[j].1.iter().map(|&k| &trang[uv[j].0].tu[k]).map(|t| (t.c.as_str(), t.nghi)).unzip(),
+            None => (vec![], vec![]),
+        };
+        let (loi, dau) = loi_ky_tu(&a.join(" "), &b.join(" "));
+        r.tu += a.len();
+        r.ky_tu += a.join(" ").chars().count();
+        r.loi += loi;
+        r.loi_dau += dau;
+        cap.push((c.to_string(), b.join(" "), loi));
+        let dai = |s: &str| s.chars().count() as u64;
+        for x in dong_day(a.len(), b.len(), |i, j| loi_ky_tu(a[i], b[j]).0 as u64, |i| dai(a[i]), |j| dai(b[j])) {
+            let (x, y, da) = match x {
+                Buoc::Cap(i, j) if a[i] == b[j] => continue,
+                Buoc::Cap(i, j) => (a[i], b[j], nghi[j]),
+                Buoc::Thua(j) => ("", b[j], nghi[j]),
+                // Không có tọa độ nên không biết chỗ thiếu có cảnh báo hay không: tính là lọt,
+                // trừ khi chữ đó nằm trọn trong một từ đã đánh dấu (hai từ bị dính), giống cách chấm có tọa độ
+                Buoc::Thieu(i) => (a[i], "", b.iter().zip(&nghi).any(|(w, &n)| n && w.contains(a[i]) && !a.contains(w))),
+            };
+            r.tu_sai += 1;
+            if !da {
+                r.tu_sai_lot += 1;
+                r.lot.push((x.into(), y.into()));
+            }
+        }
+    }
+    (r, cap)
+}
+
 #[cfg(test)]
 mod kiem {
     use super::*;
@@ -239,7 +335,7 @@ mod kiem {
     fn dung_het_thi_khong_loi() {
         let c: Chuan = serde_json::from_str(include_str!("../tests/ca_loi/chuan.json")).unwrap();
         let tu = c.dong.iter().flat_map(|d| &d.tu);
-        let tu = tu.map(|w| qcf_ocr::Tu { c: w.c.clone(), hop: [w.x - w.r / 2.0, w.y - w.h / 2.0, w.x + w.r / 2.0, w.y + w.h / 2.0], nghi: false });
+        let tu = tu.map(|w| qcf_ocr::Tu { c: w.c.clone(), dong: 0, doc: None, hop: [w.x - w.r / 2.0, w.y - w.h / 2.0, w.x + w.r / 2.0, w.y + w.h / 2.0], nghi: false });
         let d = cham(&c, &KetQuaTrang { tu: tu.collect(), canh_bao: vec![] });
         assert_eq!((d.loi, d.tu_sai, d.o_sot), (0, 0, 0));
     }

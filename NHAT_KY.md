@@ -1,8 +1,33 @@
 # Nhật ký QCFineReaderPDF
 
-> **ĐIỂM DỪNG: đã xong giai đoạn 0, đang chờ lệnh của Cường (23/12/2026).**
-> KHÔNG bắt đầu giai đoạn 1, kể cả phần chuẩn bị, cho đến khi Cường ra lệnh.
-> Lệnh này thay cho quy tắc "làm liên tục" trong CLAUDE.md và KE_HOACH.md.
+> Từ 24/12/2026 dự án làm trên cloud theo lệnh của Cường: "chuyển toàn bộ dự án lên cloud và tiếp tục hoàn thành,
+> chỉ cài đặt trên máy bản final". Không còn điểm dừng giữa các giai đoạn.
+> Bản lưu bền: `/mnt/project-files/qcfinereader/` (sao_luu, goi_goc, mau).
+
+## Giai đoạn 1: lõi OCR (v0.1.0, 24/12/2026)
+
+Đã làm:
+
+- `qcf-image`: làm thẳng, tách con dấu (đỏ và xám), đảo mảng nền tối, bỏ đường kẻ, cắt dòng theo mực, gắn dấu thanh vào đúng dòng.
+- `qcf-ocr`: Tesseract đọc mọi dòng trong một lần gọi (TIFF nhiều trang), VietOCR đọc theo đoạn ngắn, ghép từng từ theo luật trong kế hoạch.
+- Lượt đọc ba (thuộc giai đoạn 2) làm sớm, vì thiếu nó thì thông báo lương không đạt mốc lỗi dấu.
+- `qcf ocr` và `qcf bench-dong` (chấm bản chuẩn không có tọa độ).
+
+Số đo thông báo lương, trên cloud (Linux, Tesseract 5.3.4, 4 nhân), bản chuẩn Cường chưa soát:
+
+| Chỉ tiêu | Mốc | Đo được |
+| --- | --- | --- |
+| Tổng lỗi ký tự | tối đa 8 | 3 |
+| Lỗi dấu | tối đa 1 | 1 ("thai" thành "thải", do hạt bụi trên chữ a) |
+| Từ sai không được đánh dấu | 0 | 0 |
+| Từ phải soát trên cả tài liệu | không có mốc | 96/753 |
+
+Lưu ý khi đọc số này:
+
+- Bản chuẩn chỉ gồm dòng tiếng Việt (1.687 ký tự); mốc cũ đo trên 1.804 ký tự nên phạm vi không trùng hẳn. Dòng tiếng Anh, công thức và chữ viết tay chưa chấm.
+- `bench-dong` ghép mỗi dòng chuẩn với mảnh dòng có ít lỗi nhất. Từ thiếu nằm trong một từ đã đánh dấu (hai từ bị dính) được tính là đã đánh dấu.
+- Luật và ngưỡng được chỉnh khi nhìn chính thông báo này, nên 3 lỗi là số lạc quan. Bộ mẫu tổng hợp mới cho biết mức chung.
+- Chưa chạy với Tesseract 5.5.6 cho Windows, chưa đo trên máy đích.
 
 ## Giai đoạn 0: khung và bộ mẫu (v0.0.1, 23/12/2026)
 

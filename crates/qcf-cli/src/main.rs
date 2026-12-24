@@ -23,6 +23,28 @@ enum Viec {
         #[arg(long)]
         ket_qua: PathBuf,
     },
+    /// Chấm một kết quả OCR nhiều trang theo bản chữ chuẩn không có tọa độ, mỗi dòng một dòng chuẩn
+    BenchDong {
+        /// File chữ chuẩn
+        chuan: PathBuf,
+        /// Các file kết quả, theo thứ tự trang
+        ket_qua: Vec<PathBuf>,
+    },
+    /// Đọc file PDF, PNG hoặc JPG; ghi kết quả JSON và TXT
+    Ocr {
+        tep: Vec<PathBuf>,
+        /// Thư mục ghi kết quả
+        #[arg(long, default_value = "ket_qua")]
+        ra: PathBuf,
+        /// Độ phân giải của ảnh; bỏ trống thì suy từ khổ A4
+        #[arg(long)]
+        dpi: Option<f32>,
+        #[arg(long, default_value_t = 4)]
+        luong: usize,
+        /// Ghi thêm ảnh trang có khung dòng, từ nghi ngờ và cảnh báo
+        #[arg(long)]
+        anh: bool,
+    },
 }
 
 fn doc<T: serde::de::DeserializeOwned>(p: &Path) -> Result<T> {
@@ -31,7 +53,91 @@ fn doc<T: serde::de::DeserializeOwned>(p: &Path) -> Result<T> {
 }
 
 fn main() -> Result<()> {
-    let Viec::Bench { chuan, ket_qua } = Lenh::parse().viec;
+    match Lenh::parse().viec {
+        Viec::Bench { chuan, ket_qua } => bench(chuan, ket_qua),
+        Viec::BenchDong { chuan, ket_qua } => bench_dong(chuan, ket_qua),
+        Viec::Ocr { tep, ra, dpi, luong, anh } => ocr(tep, ra, dpi, luong, anh),
+    }
+}
+
+fn bench_dong(chuan: PathBuf, ket_qua: Vec<PathBuf>) -> Result<()> {
+    let c = fs::read_to_string(&chuan)?;
+    let c: Vec<&str> = c.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
+    let trang: Vec<qcf_ocr::KetQuaTrang> = ket_qua.iter().map(|p| doc(p)).collect::<Result<_>>()?;
+    let (d, cap) = cham::cham_dong(&c, &trang);
+    for (a, b, l) in cap.iter().filter(|c| c.2 > 0) {
+        println!("[{l}] {a}\n    {b}");
+    }
+    println!("{} dòng, {} từ, {} ký tự", c.len(), d.tu, d.ky_tu);
+    println!("Lỗi ký tự: {}, trong đó lỗi dấu: {}", d.loi, d.loi_dau);
+    println!("Từ sai: {}, không được đánh dấu: {}", d.tu_sai, d.tu_sai_lot);
+    println!("Từ bị đánh dấu trên cả tài liệu: {} / {}", d.danh_dau, trang.iter().map(|t| t.tu.len()).sum::<usize>());
+    for (a, b) in &d.lot {
+        println!("  lọt: \"{a}\" -> \"{b}\"");
+    }
+    Ok(())
+}
+
+fn ocr(tep: Vec<PathBuf>, ra: PathBuf, dpi: Option<f32>, luong: usize, co_anh: bool) -> Result<()> {
+    let cc = qcf_ocr::CongCu::tim();
+    fs::create_dir_all(&ra)?;
+    let mut may = qcf_ocr::MayDoc::moi(cc.clone(), luong)?;
+    let mut pdf = None;
+    for t in &tep {
+        let ten = t.file_stem().context("Tên file trống")?.to_string_lossy().to_string();
+        let la_pdf = t.extension().is_some_and(|e| e.eq_ignore_ascii_case("pdf"));
+        let so = if la_pdf {
+            if pdf.is_none() {
+                pdf = Some(qcf_pdf::Pdf::mo(&cc.pdfium)?);
+            }
+            pdf.as_ref().unwrap().so_trang(t)?
+        } else {
+            1
+        };
+        for i in 0..so {
+            let bd = std::time::Instant::now();
+            let (im, d) = if la_pdf {
+                (pdf.as_ref().unwrap().ve_trang(t, i, 300.0)?, 300.0)
+            } else {
+                let im = image::open(t)?.to_rgb8();
+                let d = dpi.unwrap_or_else(|| (im.width().min(im.height()) as f32 / 8.27 / 10.0).round() * 10.0);
+                (im, d)
+            };
+            let k = may.doc_trang(&im, d)?;
+            let ten = if la_pdf { format!("{ten}_{}", i + 1) } else { ten.clone() };
+            fs::write(ra.join(format!("{ten}.json")), serde_json::to_string(&k)?)?;
+            fs::write(ra.join(format!("{ten}.txt")), cham::thanh_chu(&k))?;
+            if co_anh {
+                ve_ket_qua(im, &k).save(ra.join(format!("{ten}_xem.png")))?;
+            }
+            println!("{ten}: {} từ, {} đánh dấu, {} cảnh báo, {:.1} giây", k.tu.len(), k.tu.iter().filter(|t| t.nghi).count(), k.canh_bao.len(), bd.elapsed().as_secs_f32());
+        }
+    }
+    Ok(())
+}
+
+fn ve_ket_qua(mut im: image::RgbImage, k: &qcf_ocr::KetQuaTrang) -> image::RgbImage {
+    let mut khung = |h: &qcf_ocr::Hop, m: [u8; 3]| {
+        let (w, c) = (im.width() as i32, im.height() as i32);
+        let [x0, y0, x1, y1] = h.map(|v| v as i32);
+        for x in x0..=x1 {
+            for y in y0..=y1 {
+                if (x - x0 < 3 || x1 - x < 3 || y - y0 < 3 || y1 - y < 3) && x >= 0 && y >= 0 && x < w && y < c {
+                    im.put_pixel(x as u32, y as u32, image::Rgb(m));
+                }
+            }
+        }
+    };
+    for t in &k.tu {
+        khung(&t.hop, if t.nghi { [240, 170, 0] } else { [150, 220, 150] });
+    }
+    for c in &k.canh_bao {
+        khung(c, [230, 0, 0]);
+    }
+    im
+}
+
+fn bench(chuan: PathBuf, ket_qua: PathBuf) -> Result<()> {
     let mut ten: Vec<PathBuf> = fs::read_dir(&ket_qua)?.filter_map(|e| Some(e.ok()?.path())).filter(|p| p.extension().is_some_and(|e| e == "json")).collect();
     ten.sort();
     if ten.is_empty() {

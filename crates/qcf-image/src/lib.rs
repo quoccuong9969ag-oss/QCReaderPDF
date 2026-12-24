@@ -1,1 +1,357 @@
-//! Làm sạch ảnh, tìm bảng, cắt dòng (từ giai đoạn 1).
+//! Xử lý ảnh trang: làm thẳng, bỏ đường kẻ, cắt dòng. Mọi ngưỡng tính theo ảnh 300 dpi.
+use image::{imageops, GrayImage, Luma, RgbImage};
+use imageproc::geometric_transformations::{warp, Border, Interpolation, Projection};
+
+pub mod dong;
+pub use dong::{cat_dong, Dong};
+
+/// [x0, y0, x1, y1], x1 và y1 không thuộc hộp.
+pub type O = [i32; 4];
+
+/// Ảnh nhị phân: 1 là mực.
+#[derive(Clone)]
+pub struct NhiPhan {
+    pub w: usize,
+    pub h: usize,
+    pub d: Vec<u8>,
+}
+
+impl NhiPhan {
+    pub fn trong(w: usize, h: usize) -> Self {
+        Self { w, h, d: vec![0; w * h] }
+    }
+    pub fn hang(&self, y: usize) -> &[u8] {
+        &self.d[y * self.w..(y + 1) * self.w]
+    }
+}
+
+pub struct TrangSach {
+    /// Ảnh xám 300 dpi đã thẳng và đã bỏ đường kẻ.
+    pub xam: GrayImage,
+    pub muc: NhiPhan,
+    /// Đường kẻ đứng: x, y0, y1.
+    pub ke_dung: Vec<(i32, i32, i32)>,
+    /// Đường kẻ ngang: y, x0, x1.
+    pub ke_ngang: Vec<(i32, i32, i32)>,
+    /// Vùng mực đỏ (thường là con dấu) đã tách ra.
+    pub vung_do: Vec<O>,
+    /// Góc đã xoay, độ.
+    pub goc: f32,
+    ti_le: f32,
+    nguoc: Projection,
+}
+
+impl TrangSach {
+    /// Đổi hộp trên ảnh sạch về hộp trên ảnh gốc.
+    pub fn ve_goc(&self, o: [f32; 4]) -> [f32; 4] {
+        let (cx, cy) = self.nguoc * ((o[0] + o[2]) / 2.0, (o[1] + o[3]) / 2.0);
+        // Góc nghiêng nhỏ: giữ cỡ hộp quanh tâm để hộp không phình theo chiều đứng
+        let (rw, rh) = ((o[2] - o[0]) / 2.0, (o[3] - o[1]) / 2.0);
+        [cx - rw, cy - rh, cx + rw, cy + rh].map(|v| v / self.ti_le)
+    }
+}
+
+/// Xám hóa. Mực đỏ (con dấu) được làm nhạt và trả về mặt nạ riêng.
+fn xam_hoa(im: &RgbImage) -> (GrayImage, NhiPhan) {
+    let (w, h) = im.dimensions();
+    let mut do_ = NhiPhan::trong(w as usize, h as usize);
+    let xam = GrayImage::from_fn(w, h, |x, y| {
+        let [r, g, b] = im.get_pixel(x, y).0.map(|v| v as i32);
+        let la_do = r > 110 && r - g.max(b) > 45;
+        if la_do {
+            do_.d[(y * w + x) as usize] = 1;
+            // Kênh đỏ: con dấu thành nhạt, còn chữ đen nằm dưới con dấu vẫn đậm
+            return Luma([(r + 25).min(255) as u8]);
+        }
+        // Viền con dấu nhòe hồng: nghiêng về kênh đỏ
+        let v = if r > 150 && r - g.max(b) > 15 { r } else { (r * 299 + g * 587 + b * 114) / 1000 };
+        Luma([v as u8])
+    });
+    (xam, do_)
+}
+
+/// Bảng tổng tích lũy (w+1)*(h+1).
+fn tich_luy(im: &GrayImage, binh_phuong: bool) -> Vec<u64> {
+    let (w, h) = (im.width() as usize, im.height() as usize);
+    let mut t = vec![0u64; (w + 1) * (h + 1)];
+    let d = im.as_raw();
+    for y in 0..h {
+        let mut s = 0u64;
+        for x in 0..w {
+            let v = d[y * w + x] as u64;
+            s += if binh_phuong { v * v } else { v };
+            t[(y + 1) * (w + 1) + x + 1] = t[y * (w + 1) + x + 1] + s;
+        }
+    }
+    t
+}
+
+/// Ngưỡng Sauvola.
+pub fn nhi_phan(im: &GrayImage, ban_kinh: usize, k: f32) -> NhiPhan {
+    let (w, h) = (im.width() as usize, im.height() as usize);
+    let (s1, s2) = (tich_luy(im, false), tich_luy(im, true));
+    let mut ra = NhiPhan::trong(w, h);
+    let d = im.as_raw();
+    for y in 0..h {
+        let (y0, y1) = (y.saturating_sub(ban_kinh), (y + ban_kinh + 1).min(h));
+        for x in 0..w {
+            let (x0, x1) = (x.saturating_sub(ban_kinh), (x + ban_kinh + 1).min(w));
+            let n = ((y1 - y0) * (x1 - x0)) as f32;
+            let lay = |t: &[u64]| (t[y1 * (w + 1) + x1] + t[y0 * (w + 1) + x0] - t[y0 * (w + 1) + x1] - t[y1 * (w + 1) + x0]) as f32;
+            let m = lay(&s1) / n;
+            let dl = (lay(&s2) / n - m * m).max(0.0).sqrt();
+            let v = d[y * w + x] as f32;
+            // Vùng tối đều (nét rất dày) cũng tính là mực
+            ra.d[y * w + x] = (v < m * (1.0 + k * (dl / 128.0 - 1.0)) || v < 70.0) as u8;
+        }
+    }
+    ra
+}
+
+/// Góc nghiêng (độ), dương khi chữ đi xuống về bên phải.
+pub fn do_nghieng(b: &NhiPhan) -> f32 {
+    // Lấy cạnh dưới của mực: chân chữ và đường kẻ cho đỉnh rõ nhất
+    let mut diem = vec![];
+    for y in 0..b.h.saturating_sub(1) {
+        for x in (0..b.w).step_by(3) {
+            if b.d[y * b.w + x] == 1 && b.d[(y + 1) * b.w + x] == 0 {
+                diem.push((x as f32 - b.w as f32 / 2.0, y as f32));
+            }
+        }
+    }
+    if diem.len() < 200 {
+        return 0.0;
+    }
+    let buoc = (diem.len() / 60_000).max(1);
+    let diem: Vec<_> = diem.into_iter().step_by(buoc).collect();
+    let bu = b.w as f32 * 0.08;
+    let mut o = vec![0u32; b.h + 2 * bu as usize + 4];
+    let mut cham = |goc: f32| -> f64 {
+        o.fill(0);
+        let t = goc.to_radians().tan();
+        for &(x, y) in &diem {
+            o[(y - x * t + bu) as usize] += 1;
+        }
+        o.iter().map(|&v| (v as f64).powi(2)).sum()
+    };
+    let mut tim = |giua: f32, rong: f32, buoc: f32| {
+        let n = (rong / buoc).round() as i32;
+        (-n..=n).map(|i| giua + i as f32 * buoc).map(|g| (g, cham(g))).max_by(|a, b| a.1.total_cmp(&b.1)).unwrap().0
+    };
+    let g = tim(0.0, 5.0, 0.1);
+    tim(g, 0.1, 0.01)
+}
+
+/// Đoạn mực liền theo hàng, cho qua khe hở nhỏ. Gọi `f(y, x0, x1)`.
+fn doan_ngang(b: &NhiPhan, ho: usize, dai: usize, mut f: impl FnMut(usize, usize, usize)) {
+    for y in 0..b.h {
+        let h = b.hang(y);
+        let (mut dau, mut cuoi) = (None::<usize>, 0);
+        for x in 0..=b.w {
+            if x < b.w && h[x] == 1 {
+                dau.get_or_insert(x);
+                cuoi = x;
+            } else if let Some(d) = dau {
+                if x == b.w || x - cuoi > ho {
+                    if cuoi + 1 - d >= dai {
+                        f(y, d, cuoi + 1);
+                    }
+                    dau = None;
+                }
+            }
+        }
+    }
+}
+
+fn chuyen_vi(b: &NhiPhan) -> NhiPhan {
+    let mut r = NhiPhan::trong(b.h, b.w);
+    for y in 0..b.h {
+        for x in 0..b.w {
+            r.d[x * b.h + y] = b.d[y * b.w + x];
+        }
+    }
+    r
+}
+
+/// Tìm đường kẻ ngang mảnh. Trả về (mặt nạ, danh sách [y giữa, x0, x1]).
+fn tim_ke(b: &NhiPhan, dai: usize, day: usize) -> (NhiPhan, Vec<(i32, i32, i32)>) {
+    let mut nap = NhiPhan::trong(b.w, b.h);
+    doan_ngang(b, 2, dai, |y, x0, x1| {
+        for x in x0..x1 {
+            // Bề dày theo chiều đứng tại x; chữ cắt qua đường kẻ thì dày hơn và được giữ lại
+            let cot = |yy: usize| b.d[yy * b.w + x] == 1;
+            if !cot(y) {
+                continue;
+            }
+            let (mut a, mut c) = (y, y);
+            while a > 0 && cot(a - 1) && y - a <= day {
+                a -= 1;
+            }
+            while c + 1 < b.h && cot(c + 1) && c - y <= day {
+                c += 1;
+            }
+            if c + 1 - a <= day {
+                nap.d[y * b.w + x] = 1;
+            }
+        }
+    });
+    // Gom thành đường: các đoạn chồng nhau trên hàng kề nhau
+    let mut ke: Vec<(i32, i32, i32, i32)> = vec![]; // y0, y1, x0, x1
+    doan_ngang(&nap, 30, dai, |y, x0, x1| {
+        let (y, x0, x1) = (y as i32, x0 as i32, x1 as i32);
+        if let Some(k) = ke.iter_mut().rev().take(400).find(|k| y - k.1 <= 3 && x0 < k.3 && x1 > k.2) {
+            *k = (k.0, y, k.2.min(x0), k.3.max(x1));
+        } else {
+            ke.push((y, y, x0, x1));
+        }
+    });
+    // Mặt nạ xóa: cả bề dày đường và viền mờ, kể cả chỗ chữ chạm vào từ một phía.
+    // Nét chữ cắt ngang qua cả hai phía thì giữ nguyên.
+    let mut xoa = nap.clone();
+    for k in &ke {
+        let (y0, y1) = ((k.0 - 2).max(0) as usize, ((k.1 + 3) as usize).min(b.h));
+        let cot: Vec<Option<(f32, i32)>> = (k.2..k.3)
+            .map(|x| {
+                let ys: Vec<usize> = (y0..y1).filter(|&y| nap.d[y * b.w + x as usize] == 1).collect();
+                (!ys.is_empty()).then(|| (ys.iter().sum::<usize>() as f32 / ys.len() as f32, ys.len() as i32))
+            })
+            .collect();
+        let mut dd: Vec<i32> = cot.iter().flatten().map(|c| c.1).collect();
+        if dd.is_empty() {
+            continue;
+        }
+        dd.sort_unstable();
+        let nua = dd[dd.len() / 2] as f32 / 2.0 + 2.5;
+        let mut truoc: Option<(usize, f32)> = None;
+        for (i, c) in cot.iter().enumerate() {
+            let giua = match c {
+                Some(c) => {
+                    truoc = Some((i, c.0));
+                    c.0
+                }
+                None => {
+                    let sau = cot[i..].iter().take(200).enumerate().find_map(|(n, c)| c.map(|c| (i + n, c.0)));
+                    match (truoc, sau) {
+                        (Some(t), Some(s)) => t.1 + (s.1 - t.1) * (i - t.0) as f32 / (s.0 - t.0) as f32,
+                        (Some(t), None) => t.1,
+                        (None, Some(s)) => s.1,
+                        _ => continue,
+                    }
+                }
+            };
+            let x = k.2 as usize + i;
+            let (a, c) = ((giua - nua).round() as i32, (giua + nua).round() as i32);
+            let co = |y: i32| y >= 0 && (y as usize) < b.h && b.d[y as usize * b.w + x] == 1;
+            if (co(a - 1) || co(a - 2)) && (co(c + 1) || co(c + 2)) {
+                continue;
+            }
+            for y in a.max(0)..=c.min(b.h as i32 - 1) {
+                xoa.d[y as usize * b.w + x] = 1;
+            }
+        }
+    }
+    (xoa, ke.into_iter().map(|k| ((k.0 + k.1) / 2, k.2, k.3)).collect())
+}
+
+/// Đảo màu các mảng nền tối lớn chứa chữ sáng (tiêu đề bảng).
+fn dao_mang_toi(xam: &mut GrayImage) {
+    let (w, h) = (xam.width() as usize, xam.height() as usize);
+    const O_LUOI: usize = 12;
+    let (gw, gh) = (w / O_LUOI, h / O_LUOI);
+    let mut luoi = NhiPhan::trong(gw, gh);
+    for gy in 0..gh {
+        for gx in 0..gw {
+            let mut n = 0;
+            for y in 0..O_LUOI {
+                for x in 0..O_LUOI {
+                    n += (xam.as_raw()[(gy * O_LUOI + y) * w + gx * O_LUOI + x] < 150) as usize;
+                }
+            }
+            luoi.d[gy * gw + gx] = (n * 100 >= O_LUOI * O_LUOI * 45) as u8;
+        }
+    }
+    for t in dong::thanh_phan(&luoi) {
+        let [x0, y0, x1, y1] = t.o;
+        let (rw, rh) = (x1 - x0, y1 - y0);
+        if rw < 12 || rh < 3 || (t.dt as f32) < 0.75 * (rw * rh) as f32 {
+            continue;
+        }
+        let noi = 6i32;
+        let (px0, py0) = ((x0 * O_LUOI as i32 - noi).max(0) as u32, (y0 * O_LUOI as i32 - noi).max(0) as u32);
+        let (px1, py1) = (((x1 * O_LUOI as i32 + noi) as u32).min(w as u32), ((y1 * O_LUOI as i32 + noi) as u32).min(h as u32));
+        for y in py0..py1 {
+            // Chỉ đảo từ mép tối đầu đến mép tối cuối của hàng, tránh viền trắng thành đen
+            let toi: Vec<u32> = (px0..px1).filter(|&x| xam.get_pixel(x, y).0[0] < 150).collect();
+            if (toi.len() as f32) < 0.35 * (px1 - px0) as f32 {
+                continue;
+            }
+            for x in toi[0]..=toi[toi.len() - 1] {
+                let p = xam.get_pixel_mut(x, y);
+                p.0[0] = 255 - p.0[0];
+            }
+        }
+    }
+}
+
+pub fn lam_sach(im: &RgbImage, dpi: f32) -> TrangSach {
+    let ti_le = 300.0 / dpi;
+    let (mut xam, mut do_) = xam_hoa(im);
+    if (ti_le - 1.0).abs() > 0.01 {
+        let (nw, nh) = ((im.width() as f32 * ti_le).round() as u32, (im.height() as f32 * ti_le).round() as u32);
+        xam = imageops::resize(&xam, nw, nh, imageops::FilterType::CatmullRom);
+        let anh_do = GrayImage::from_raw(im.width(), im.height(), do_.d).unwrap();
+        do_ = NhiPhan { w: nw as usize, h: nh as usize, d: imageops::resize(&anh_do, nw, nh, imageops::FilterType::Nearest).into_raw() };
+    }
+    dao_mang_toi(&mut xam);
+    let mut muc = nhi_phan(&xam, 30, 0.22);
+    let goc = do_nghieng(&muc);
+    let mut nguoc = Projection::scale(1.0, 1.0);
+    if goc.abs() >= 0.04 {
+        let (cx, cy) = (xam.width() as f32 / 2.0, xam.height() as f32 / 2.0);
+        nguoc = Projection::translate(cx, cy) * Projection::rotate(goc.to_radians()) * Projection::translate(-cx, -cy);
+        let thuan = nguoc.invert();
+        xam = warp(&xam, thuan, Interpolation::Bicubic, Border::Constant(Luma([255])));
+        let anh_do = GrayImage::from_raw(do_.w as u32, do_.h as u32, do_.d).unwrap();
+        do_ = NhiPhan { w: do_.w, h: do_.h, d: warp(&anh_do, thuan, Interpolation::Nearest, Border::Constant(Luma([0]))).into_raw() };
+        muc = nhi_phan(&xam, 30, 0.22);
+    }
+
+    // Đường kẻ
+    let (nap_n, ke_ngang) = tim_ke(&muc, 110, 14);
+    let (nap_d, ke_d) = tim_ke(&chuyen_vi(&muc), 85, 14);
+    let nap_d = chuyen_vi(&nap_d);
+    let ke_dung = ke_d;
+    let (w, h) = (muc.w, muc.h);
+    for i in 0..w * h {
+        if nap_n.d[i] | nap_d.d[i] == 1 {
+            xam.as_mut()[i] = 255;
+            muc.d[i] = 0;
+        }
+    }
+
+    let nhat = dong::tach_nen_dau(&mut xam, &mut muc);
+    // Vùng đỏ: gom các mảnh gần nhau
+    let mut vung_do: Vec<O> = dong::thanh_phan(&do_).into_iter().filter(|t| t.dt > 60).map(|t| t.o).collect();
+    vung_do.extend(nhat);
+    gom_hop(&mut vung_do, 25);
+    vung_do.retain(|o| o[2] - o[0] > 30 && o[3] - o[1] > 12);
+    TrangSach { xam, muc, ke_dung, ke_ngang, vung_do, goc, ti_le, nguoc }
+}
+
+/// Gộp các hộp cách nhau không quá `gan` điểm ảnh.
+pub fn gom_hop(v: &mut Vec<O>, gan: i32) {
+    let mut i = 0;
+    while i < v.len() {
+        let a = v[i];
+        if let Some(j) = (i + 1..v.len()).find(|&j| {
+            let b = v[j];
+            a[0] - gan < b[2] && b[0] - gan < a[2] && a[1] - gan < b[3] && b[1] - gan < a[3]
+        }) {
+            let b = v.swap_remove(j);
+            v[i] = [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])];
+            i = 0;
+        } else {
+            i += 1;
+        }
+    }
+}
