@@ -12,14 +12,16 @@ Tải file `.zip` trong mục Releases, giải nén cả thư mục rồi mở `
 
 | Chỉ tiêu | Kết quả |
 | --- | --- |
-| 200 trang mẫu tổng hợp, 38.245 từ | 335 lỗi ký tự, 293 từ sai |
-| Từ sai không được đánh dấu, 200 trang mẫu | 0,13 trên 1.000 từ |
-| Từ sai không được đánh dấu, 48 trang câu báo chí (26.206 từ) | 0,69 trên 1.000 từ |
+| 200 trang mẫu tổng hợp, 38.245 từ | 316 lỗi ký tự, 275 từ sai |
+| Từ sai không được đánh dấu, 200 trang mẫu | 0,08 trên 1.000 từ |
+| Từ sai không được đánh dấu, 48 trang câu báo chí (26.206 từ) | 0,53 trên 1.000 từ |
+| Từ sai không được đánh dấu, 16 trang toàn từ dễ nhầm dấu (13.103 từ) | 0,15 trên 1.000 từ |
+| Từ sai không được đánh dấu, 11 trang thử trên máy i3-7020U (bản 1.1.0) | khoảng 1,4 trên 1.000 từ |
 | Ô bảng sót không cảnh báo | 0 |
 
-200 trang đo bằng bản Windows chạy giả lập (Wine), 48 trang đo bằng bản Linux.
+200 trang đo bằng bản Windows chạy giả lập (Wine), hai bộ còn lại đo bằng bản Linux.
 
-v1.0.0 trên máy i3-7020U, 8 GB, Windows 10: 19 đến 21 giây mỗi trang, RAM cao nhất 476 MB khi đọc chữ, mở app khoảng 0,2 giây.
+v1.1.0 trên máy i3-7020U, 8 GB, Windows 10: 18 đến 23 giây mỗi trang, RAM cao nhất 448 MB khi đọc chữ, mở app khoảng 0,3 giây. v1.1.1 dùng cùng bộ đọc chữ, chưa đo lại trên máy này.
 
 ## Giới hạn đã biết
 
@@ -29,7 +31,7 @@ v1.0.0 trên máy i3-7020U, 8 GB, Windows 10: 19 đến 21 giây mỗi trang, RA
 
 ## Build
 
-Cần Rust với target `x86_64-pc-windows-gnu`, MinGW-w64 và Python 3. Công cụ, model và tài liệu mẫu không nằm trong kho này; nguồn tải và mã SHA-256 ở `scripts/nguon_tai.json`.
+Cần Rust với target `x86_64-pc-windows-gnu`, MinGW-w64 và Python 3. Công cụ, model và tài liệu mẫu không nằm trong kho này; nguồn tải và mã SHA-256 ở `scripts/nguon_tai.json`. Bộ kiểm dấu thanh tự huấn luyện, cách dựng lại ở `scripts/dau_thanh`; trọng số VietOCR nén bằng `scripts/nen_model.py`.
 
 ```
 cargo build --release --target x86_64-pc-windows-gnu -p qcf-app -p qcf-cli

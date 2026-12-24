@@ -44,6 +44,41 @@ pub fn ocr(may: &mut MayDoc, anh: &image::RgbImage) -> Result<KetQuaTrang> {
     Ok(k)
 }
 
+/// Kết quả OCR kèm cỡ và chiều trang lúc lưu.
+#[derive(serde::Serialize, serde::Deserialize)]
+struct Kem {
+    co: (f32, f32),
+    xoay: i32,
+    kq: KetQuaTrang,
+}
+
+/// Ghi lớp chữ ẩn, kèm kết quả OCR để mở lại vẫn còn các chỗ cần soát.
+pub fn ghi_lop_chu(t: &mut TaiLieu, i: usize, k: &KetQuaTrang) -> Result<()> {
+    let mut kq = k.clone();
+    // Làm tròn 0,01 điểm in và bỏ ô bảng (tính lại được) cho file nhẹ
+    let tron = |v: f32| (v * 100.0).round() / 100.0;
+    for h in kq.tu.iter_mut().map(|w| &mut w.hop).chain(&mut kq.canh_bao) {
+        *h = h.map(tron);
+    }
+    for w in &mut kq.tu {
+        w.o = None;
+        w.tin = w.tin.map(|t| (tron(t.0), tron(t.1)));
+    }
+    let kem = serde_json::to_vec(&Kem { co: t.co_trang(i)?, xoay: t.goc_xoay(i)?, kq })?;
+    t.dat_lop_chu(i, &lop_chu(k), &kem)
+}
+
+/// Kết quả OCR app đã lưu trong trang. Trang đã bị phần mềm khác đổi cỡ hoặc xoay thì bỏ qua, vì vị trí chữ không còn đúng.
+pub fn kq_da_luu(t: &TaiLieu, i: usize) -> Option<KetQuaTrang> {
+    let Kem { co, xoay, mut kq } = serde_json::from_slice(&t.du_lieu_kem(i).ok()??).ok()?;
+    let nay = t.co_trang(i).ok()?;
+    if (co.0 - nay.0).abs() > 1.0 || (co.1 - nay.1).abs() > 1.0 || t.goc_xoay(i).ok()? != xoay {
+        return None;
+    }
+    kq.gan_o();
+    Some(kq)
+}
+
 /// Các từ cho lớp chữ ẩn của PDF tìm kiếm được.
 pub fn lop_chu(k: &KetQuaTrang) -> Vec<TuPdf> {
     k.tu.iter().filter(|w| !w.c.is_empty()).map(|w| TuPdf { c: w.c.clone(), hop: w.hop }).collect()

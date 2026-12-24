@@ -80,6 +80,11 @@ ham! {
     FPDFPageObj_GetMatrix(P, *mut MaTran) -> c_int;
     FPDFPageObj_SetMatrix(P, *const MaTran) -> c_int;
     FPDFPageObj_Destroy(P);
+    FPDFPageObj_AddMark(P, *const c_char) -> P;
+    FPDFPageObj_CountMarks(P) -> c_int;
+    FPDFPageObj_GetMark(P, c_ulong) -> P;
+    FPDFPageObjMark_SetBlobParam(P, P, P, *const c_char, *const u8, c_ulong) -> c_int;
+    FPDFPageObjMark_GetParamBlobValue(P, *const c_char, *mut u8, c_ulong, *mut c_ulong) -> c_int;
     FPDFPageObj_GetFillColor(P, *mut c_uint, *mut c_uint, *mut c_uint, *mut c_uint) -> c_int;
     FPDFPageObj_SetFillColor(P, c_uint, c_uint, c_uint, c_uint) -> c_int;
     FPDFPageObj_CreateNewRect(f32, f32, f32, f32) -> P;

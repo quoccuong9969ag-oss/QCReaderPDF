@@ -1,5 +1,18 @@
 # Thay đổi
 
+## 1.1.1 - 2026-12-24
+- Sửa: để app nghỉ hơn 90 giây rồi bấm OCR lại thì báo lỗi "only one environment is allowed per process" và không đọc được trang nào.
+- Sửa: mở lại PDF do app đã lưu thì app coi là chưa OCR và không tìm được chữ. Nay mở lại tìm được ngay, còn nguyên các chỗ tô vàng và bảng để soát tiếp.
+- Tìm được cả chữ trong lớp chữ ẩn do phần mềm khác hoặc bản app cũ ghi.
+- Sửa: số chỗ chưa soát trong hộp cảnh báo khi xuất khác với thanh trạng thái.
+- Độ chính xác OCR giữ như 1.1.0.
+
+## 1.1.0 - 2026-12-24
+- Thêm bộ kiểm dấu thanh: nhìn hình từng từ để bắt lỗi cả hai engine cùng nhầm dấu (cẩn thành cần, Quyển thành Quyền). Chỗ nào sửa theo hình vẫn tô vàng để soát.
+- Tô vàng ít hơn: từ mà hình đã xác nhận đúng dấu thì không còn tô chỉ vì một engine kém chắc.
+- Sửa: dòng rất ngắn chỉ có chữ thấp (như "xứ.") bị mất dấu thanh và dấu câu.
+- Gói nhẹ hơn: trọng số VietOCR lưu 16 bit, file chạy gọn hơn, bỏ công cụ dòng lệnh khỏi gói.
+
 ## 1.0.1 - 2026-12-24
 - Sửa: dấu câu cuối từ như "..." hoặc dấu chấm sau ngoặc kép bị cắt khỏi ảnh nên đọc thiếu mà không báo.
 - Đánh dấu thêm các từ hai engine đọc giống nhau nhưng một bên không chắc, để bắt lỗi cùng nhầm dấu (ẩ thành ầ).

@@ -316,8 +316,8 @@ pub fn cat_dong(t: &TrangSach) -> Vec<Dong> {
         }
     };
     chinh.iter().for_each(|&i| them(&mut cot, i));
-    let la_chinh: std::collections::HashSet<usize> = chinh.iter().copied().collect();
-    let khoang_cach = |i: usize, j: usize| -> Option<i32> {
+    let mut la_chinh: std::collections::HashSet<usize> = chinh.iter().copied().collect();
+    let khoang_cach = |la_chinh: &std::collections::HashSet<usize>, i: usize, j: usize| -> Option<i32> {
         let (o, b) = (tp[i].o, tp[j].o);
         let dx = (b[0] - o[2]).max(o[0] - b[2]).max(0);
         let dy = (b[1] - o[3]).max(o[1] - b[3]).max(0);
@@ -340,73 +340,82 @@ pub fn cat_dong(t: &TrangSach) -> Vec<Dong> {
         let phat = if o[1] >= b[3] - 2 && !nang { hm * 6 / 10 } else { 0 };
         Some(dx + dy * 2 + phat)
     };
-    for muc_xa in [15, 30, 50, 80, 120, 300] {
-        for _ in 0..4 {
-            let mut gan = vec![];
-            for &i in &cho {
-                let o = tp[i].o;
-                let (a, b) = (((o[0] - hm * 24 / 10) / COT).max(0), ((o[2] + hm * 24 / 10) / COT).min(so_cot - 1));
-                let j = (a..=b).flat_map(|c| cot[c as usize].iter().copied()).filter_map(|j| Some((khoang_cach(i, j)?, j))).min();
-                if let Some((_, j)) = j.filter(|k| k.0 * 100 <= hm * muc_xa) {
-                    gan.push((i, j));
+    // Vòng đầu gắn vào các dòng đã rõ. Vòng sau gắn vào các dòng ngắn chỉ có chữ thấp ("xứ."), vốn chỉ lộ ra sau vòng đầu.
+    for vong in 0..2 {
+        for muc_xa in [15, 30, 50, 80, 120, 300] {
+            for _ in 0..4 {
+                let mut gan = vec![];
+                for &i in &cho {
+                    let o = tp[i].o;
+                    let (a, b) = (((o[0] - hm * 24 / 10) / COT).max(0), ((o[2] + hm * 24 / 10) / COT).min(so_cot - 1));
+                    let j = (a..=b).flat_map(|c| cot[c as usize].iter().copied()).filter_map(|j| Some((khoang_cach(&la_chinh, i, j)?, j))).min();
+                    if let Some((_, j)) = j.filter(|k| k.0 * 100 <= hm * muc_xa) {
+                        gan.push((i, j));
+                    }
                 }
+                if gan.is_empty() {
+                    break;
+                }
+                for &(i, j) in &gan {
+                    dong_cua[i] = dong_cua[j];
+                    nhom[dong_cua[j]].push(i);
+                    them(&mut cot, i);
+                }
+                cho.retain(|&i| dong_cua[i] == usize::MAX);
             }
-            if gan.is_empty() {
-                break;
+        }
+        // Dấu ở chân dòng đứng sau dấu khác ("...", "\"."): không gần chữ nào nhưng nối tiếp nhau trên chân chữ
+        cho.sort_by_key(|&i| tp[i].o[0]);
+        cho.retain(|&i| {
+            let o = tp[i].o;
+            let (r, c) = (rong(&o), cao(&o));
+            if r * 100 > hm * 40 || c * 100 > hm * 50 || r * 100 < hm * 7 || c * 100 < hm * 7 || tp[i].dt < 9 {
+                return true;
             }
-            for &(i, j) in &gan {
-                dong_cua[i] = dong_cua[j];
-                nhom[dong_cua[j]].push(i);
+            let quanh: Vec<usize> = (((o[0] - hm * 8) / COT).max(0)..=((o[2] + hm * 8) / COT).min(so_cot - 1)).flat_map(|c| cot[c as usize].iter().copied()).collect();
+            let j = quanh
+                .iter()
+                .copied()
+                .filter(|&j| {
+                    let b = tp[j].o;
+                    // Dấu đứng sau, hoặc đứng đầu dòng ngay trước chữ
+                    let dx = (o[0] - b[2]).max(b[0] - o[2]);
+                    if dx < -2 || dx * 100 > hm * 55 || b[1] > o[3] + hm * 12 / 10 || o[1] - b[3] > hm * 12 / 10 || (if b[0] < o[0] { bi_chan(&b, &o) } else { bi_chan(&o, &b) }) {
+                        return false;
+                    }
+                    let mut chan: Vec<i32> = quanh.iter().filter(|&&k| dong_cua[k] == dong_cua[j] && la_chinh.contains(&k)).map(|&k| tp[k].o[3]).collect();
+                    let y = trung_vi(&mut chan);
+                    let g = (o[1] + o[3]) / 2;
+                    // Dấu ngoặc kép đứng sau dấu chấm thì nằm cao, chỉ nối qua một dấu khác
+                    let cao = !la_chinh.contains(&j) && g > y - hm * 160 / 100 && g < y - hm * 60 / 100;
+                    !chan.is_empty() && (cao || g > y - hm * 25 / 100 && g < y + hm * 20 / 100)
+                })
+                .min_by_key(|&j| (o[0] - tp[j].o[2]).abs().min((tp[j].o[0] - o[2]).abs()));
+            let Some(j) = j else { return true };
+            dong_cua[i] = dong_cua[j];
+            nhom[dong_cua[j]].push(i);
+            them(&mut cot, i);
+            false
+        });
+        if vong == 1 {
+            break;
+        }
+        // Mảnh thấp không gắn được vào đâu: các mảnh từng nối nhau thành một dòng riêng
+        let mut rieng: std::collections::BTreeMap<usize, Vec<usize>> = Default::default();
+        for &i in le_loi.iter().filter(|&&i| dong_cua[i] == usize::MAX) {
+            rieng.entry(goc(&mut cha, i)).or_default().push(i);
+        }
+        cho.retain(|i| !le_loi.contains(i));
+        for ds in rieng.into_values() {
+            for &i in &ds {
+                dong_cua[i] = nhom.len();
+                la_chinh.insert(i);
                 them(&mut cot, i);
             }
-            cho.retain(|&i| dong_cua[i] == usize::MAX);
+            nhom.push(ds);
         }
     }
-    // Dấu ở chân dòng đứng sau dấu khác ("...", "\"."): không gần chữ nào nhưng nối tiếp nhau trên chân chữ
-    cho.sort_by_key(|&i| tp[i].o[0]);
-    cho.retain(|&i| {
-        let o = tp[i].o;
-        let (r, c) = (rong(&o), cao(&o));
-        if r * 100 > hm * 40 || c * 100 > hm * 50 || r * 100 < hm * 7 || c * 100 < hm * 7 || tp[i].dt < 9 {
-            return true;
-        }
-        let quanh: Vec<usize> = (((o[0] - hm * 8) / COT).max(0)..=(o[2] / COT).min(so_cot - 1)).flat_map(|c| cot[c as usize].iter().copied()).collect();
-        let j = quanh
-            .iter()
-            .copied()
-            .filter(|&j| {
-                let b = tp[j].o;
-                let dx = o[0] - b[2];
-                if dx < -2 || dx * 100 > hm * 55 || b[1] > o[3] + hm * 12 / 10 || o[1] - b[3] > hm * 12 / 10 || bi_chan(&b, &o) {
-                    return false;
-                }
-                let mut chan: Vec<i32> = quanh.iter().filter(|&&k| dong_cua[k] == dong_cua[j] && la_chinh.contains(&k)).map(|&k| tp[k].o[3]).collect();
-                let y = trung_vi(&mut chan);
-                let g = (o[1] + o[3]) / 2;
-                // Dấu ngoặc kép đứng sau dấu chấm thì nằm cao, chỉ nối qua một dấu khác
-                let cao = !la_chinh.contains(&j) && g > y - hm * 160 / 100 && g < y - hm * 60 / 100;
-                !chan.is_empty() && (cao || g > y - hm * 25 / 100 && g < y + hm * 20 / 100)
-            })
-            .min_by_key(|&j| o[0] - tp[j].o[2]);
-        let Some(j) = j else { return true };
-        dong_cua[i] = dong_cua[j];
-        nhom[dong_cua[j]].push(i);
-        them(&mut cot, i);
-        false
-    });
     con_lai.extend(cho);
-    // Mảnh thấp không gắn được vào đâu: các mảnh từng nối nhau thành một dòng riêng
-    let mut rieng: std::collections::BTreeMap<usize, Vec<usize>> = Default::default();
-    for &i in le_loi.iter().filter(|&&i| dong_cua[i] == usize::MAX) {
-        rieng.entry(goc(&mut cha, i)).or_default().push(i);
-    }
-    con_lai.retain(|i| !le_loi.contains(i));
-    for ds in rieng.into_values() {
-        for &i in &ds {
-            dong_cua[i] = nhom.len();
-        }
-        nhom.push(ds);
-    }
     // Gạch ngang đứng một mình trong ô vẫn là nội dung
     for i in con_lai {
         let o = tp[i].o;

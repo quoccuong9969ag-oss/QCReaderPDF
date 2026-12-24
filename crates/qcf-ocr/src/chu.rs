@@ -99,7 +99,7 @@ mod kiem_thu {
         let mut t = TuDien::tu_chu("Amoxicillin trihydrate\r\n# ghi chú\nCentrient\n");
         assert_eq!(t.goi_y("Amoxicilin"), Some("Amoxicillin"));
         assert_eq!(t.goi_y("Amoxicillin,"), None);
-        assert_eq!(t.goi_y("IN558421"), None);
+        assert_eq!(t.goi_y("IN000421"), None);
         t.them("Đoàn Minh Khang");
         assert!(t.co("Khang") && t.muc.len() == 3);
         let mut k = KetQuaTrang { tu: vec![crate::Tu { c: "Centriemt".into(), ..Default::default() }], ..Default::default() };

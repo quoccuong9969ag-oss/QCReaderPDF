@@ -447,4 +447,23 @@ mod kiem {
         assert!((569..=573).contains(&d[0].o[2]), "{:?}", d[0].o);
         assert!((494..=498).contains(&d[1].o[2]), "{:?}", d[1].o);
     }
+
+    /// Dòng chỉ có hai chữ thấp ("xứ."): dấu thanh và dấu chấm phải đi cùng chữ.
+    #[test]
+    fn dong_ngan_giu_du_dau() {
+        let mut a = RgbImage::from_pixel(1200, 400, Rgb([255, 255, 255]));
+        let mut to = |x0: u32, y0: u32, x1: u32, y1: u32| (y0..y1).for_each(|y| (x0..x1).for_each(|x| a.put_pixel(x, y, Rgb([0; 3]))));
+        for c in 0..12 {
+            to(100 + c * 34, 100, 122 + c * 34, 140);
+        }
+        // Hai thân chữ thấp, dấu sắc phía trên chữ thứ hai, dấu chấm ở chân
+        to(100, 250, 122, 280);
+        to(130, 250, 152, 280);
+        to(138, 236, 146, 244);
+        to(160, 275, 165, 280);
+        let d = cat_dong(&lam_sach(&a, 300.0));
+        assert_eq!(d.len(), 2);
+        let o = d[1].o;
+        assert!((234..=238).contains(&o[1]) && (163..=167).contains(&o[2]), "{o:?}");
+    }
 }

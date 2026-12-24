@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 pub mod chu;
 pub mod ghep;
 pub mod tesseract;
+pub mod thanh;
 pub mod vietocr;
 
 /// Đặt true để dừng trang đang đọc; `doc_trang` trả về lỗi `DA_HUY`.
@@ -111,6 +112,7 @@ impl CongCu {
 pub struct MayDoc {
     pub cong_cu: CongCu,
     viet: vietocr::VietOcr,
+    thanh: thanh::KiemThanh,
     pub luong: usize,
     pub tu_dien: chu::TuDien,
 }
@@ -134,8 +136,10 @@ fn canh_bao_vao_tu(k: &mut KetQuaTrang) {
 
 impl MayDoc {
     pub fn moi(cong_cu: CongCu, luong: usize) -> Result<Self> {
-        let viet = vietocr::VietOcr::nap(&cong_cu, luong)?;
-        Ok(Self { cong_cu, viet, luong, tu_dien: Default::default() })
+        let mt = vietocr::moi_truong(&cong_cu)?;
+        let viet = vietocr::VietOcr::nap(&mt, &cong_cu, luong)?;
+        let thanh = thanh::KiemThanh::nap(&mt, &cong_cu, luong)?;
+        Ok(Self { cong_cu, viet, thanh, luong, tu_dien: Default::default() })
     }
 
     pub fn doc_trang(&mut self, anh: &RgbImage, dpi: f32) -> Result<KetQuaTrang> {
@@ -151,7 +155,9 @@ impl MayDoc {
         for (i, d) in dong.iter().enumerate() {
             ghep::ghep_dong(i, d, &te[i], &vi[i], &mut kq);
         }
-        self.luot_ba(&dong, &mut kq)?;
+        let ro = self.lech_dau(&dong, &mut kq)?;
+        self.luot_ba(&dong, &mut kq, &ro)?;
+        self.kiem_thanh(&dong, &mut kq)?;
         for w in &mut kq.tu {
             if let Some(c) = ghep::bang_hoac(&dong[w.dong], w) {
                 w.c = c;
@@ -181,13 +187,66 @@ impl MayDoc {
         Ok(kq)
     }
 
+    /// So dấu thanh của từng từ với hình. Chỗ hình thấy dấu khác thì đổi theo hình, giữ cách đọc cũ và luôn đánh dấu để người soát.
+    fn kiem_thanh(&mut self, dong: &[qcf_image::Dong], kq: &mut KetQuaTrang) -> Result<()> {
+        let (viec, anh): (Vec<usize>, Vec<image::GrayImage>) = kq
+            .tu
+            .iter()
+            .enumerate()
+            .filter(|(_, w)| thanh::thanh(&w.c).is_some())
+            .filter_map(|(i, w)| Some((i, ghep::cat_tu(&dong[w.dong], &w.hop)?)))
+            .unzip();
+        let mut ro = vec![false; kq.tu.len()];
+        for (i, p) in viec.into_iter().zip(self.thanh.doc(&anh)?) {
+            let w = &mut kq.tu[i];
+            let khac: Vec<&str> = w.doc.iter().flat_map(|(a, b)| [a.as_str(), b.as_str()]).collect();
+            match thanh::xet(&w.c, &khac, &p) {
+                Some(thanh::Xet::Doi(c)) => {
+                    let cu = std::mem::replace(&mut w.c, c);
+                    w.doc.get_or_insert((cu.clone(), cu));
+                    w.nghi = true;
+                }
+                Some(thanh::Xet::Ngo) => w.nghi = true,
+                // Hình chỉ xác nhận dấu thanh, không xác nhận dấu câu đi kèm
+                Some(thanh::Xet::Khop) => ro[i] = w.c.chars().all(char::is_alphabetic),
+                None => {}
+            }
+        }
+        for (w, ro) in kq.tu.iter_mut().zip(ro) {
+            w.nghi |= !ro && w.tin.is_some_and(thanh::kem_tin);
+        }
+        Ok(())
+    }
+
+    /// Hai engine chỉ lệch nhau dấu thanh và hình cho thấy rõ dấu nào: chọn luôn, khỏi đọc lại. Từ vẫn được đánh dấu.
+    /// Trả về từ nào đã chọn xong.
+    fn lech_dau(&mut self, dong: &[qcf_image::Dong], kq: &mut KetQuaTrang) -> Result<Vec<bool>> {
+        let (viec, anh): (Vec<usize>, Vec<image::GrayImage>) = kq
+            .tu
+            .iter()
+            .enumerate()
+            .filter(|(_, w)| w.doc.as_ref().is_some_and(|(a, b)| a != b && thanh::thanh(a).is_some() && thanh::thanh(b).is_some() && thanh::cung_goc(a, b)))
+            .filter_map(|(i, w)| Some((i, ghep::cat_tu(&dong[w.dong], &w.hop)?)))
+            .unzip();
+        let mut ro = vec![false; kq.tu.len()];
+        for (i, p) in viec.into_iter().zip(self.thanh.doc(&anh)?) {
+            let w = &mut kq.tu[i];
+            let Some((a, b)) = &w.doc else { continue };
+            if let Some(c) = [a, b].into_iter().find(|c| thanh::thanh(c).is_some_and(|t| p[t] >= thanh::RO)) {
+                w.c = c.clone();
+                ro[i] = true;
+            }
+        }
+        Ok(ro)
+    }
+
     /// Đọc lại các từ lệch trên ảnh cắt sát, rồi bỏ phiếu. Từ nào đã lệch thì vẫn giữ dấu nghi.
-    fn luot_ba(&mut self, dong: &[qcf_image::Dong], kq: &mut KetQuaTrang) -> Result<()> {
+    fn luot_ba(&mut self, dong: &[qcf_image::Dong], kq: &mut KetQuaTrang, ro: &[bool]) -> Result<()> {
         let viec: Vec<(usize, image::GrayImage)> = kq
             .tu
             .iter()
             .enumerate()
-            .filter(|(_, w)| w.doc.is_some())
+            .filter(|(i, w)| w.doc.is_some() && !ro[*i])
             .filter_map(|(i, w)| Some((i, ghep::cat_tu(&dong[w.dong], &w.hop)?)))
             .collect();
         if let Some(d) = std::env::var_os("QCF_CAT") {
@@ -217,8 +276,8 @@ impl MayDoc {
             ba[*i] = (ghep::chuan_hoa(&t3), vi[k * 3..k * 3 + 3].iter().map(|v| ghep::chuan_hoa(&v.0.replace(' ', ""))).collect());
         }
         let mut giu = vec![];
-        for (mut w, (t3, v3)) in std::mem::take(&mut kq.tu).into_iter().zip(ba) {
-            if let Some((t1, v1)) = &w.doc {
+        for ((mut w, (t3, v3)), ro) in std::mem::take(&mut kq.tu).into_iter().zip(ba).zip(ro) {
+            if let (Some((t1, v1)), false) = (&w.doc, ro) {
                 if std::env::var_os("QCF_XEM").is_some() {
                     eprintln!("T1={t1}  V1={v1}  T3={t3}  V3={v3:?}");
                 }

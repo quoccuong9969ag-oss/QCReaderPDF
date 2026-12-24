@@ -37,8 +37,8 @@ fn lop_chu_an_tim_duoc_tu_co_dau() {
     let mut t = pdf().moi();
     trang_trong(&mut t);
     let tu: Vec<TuPdf> = [("Thưởng", 100.0), ("nghỉ", 160.0), ("ốm", 200.0)].iter().map(|&(c, x)| TuPdf { c: c.into(), hop: [x, 200.0, x + 35.0, 214.0] }).collect();
-    t.dat_lop_chu(0, &tu).unwrap();
-    t.dat_lop_chu(0, &tu).unwrap(); // ghi lần hai phải thay, không cộng thêm
+    t.dat_lop_chu(0, &tu, b"").unwrap();
+    t.dat_lop_chu(0, &tu, b"").unwrap(); // ghi lần hai phải thay, không cộng thêm
     let p = d.join("Bản quét số một.pdf");
     t.luu(&p, &[]).unwrap();
     let m = pdf().mo_tep(&p).unwrap();
@@ -113,7 +113,7 @@ fn xoa_dong_va_che_vung() {
     let mut t = mau(1);
     let d = t.dong_sua(0).unwrap();
     t.sua_dong(0, &d[0], "").unwrap();
-    t.dat_lop_chu(0, &[TuPdf { c: "MẬT".into(), hop: [50.0, 50.0, 90.0, 64.0] }, TuPdf { c: "còn".into(), hop: [50.0, 80.0, 90.0, 94.0] }]).unwrap();
+    t.dat_lop_chu(0, &[TuPdf { c: "MẬT".into(), hop: [50.0, 50.0, 90.0, 64.0] }, TuPdf { c: "còn".into(), hop: [50.0, 80.0, 90.0, 94.0] }], b"").unwrap();
     t.che_vung(0, [45.0, 45.0, 95.0, 68.0], [255, 255, 255]).unwrap();
     let t = mo_lai(&t);
     assert_eq!(chu(&t, 0), "còn");
@@ -206,4 +206,16 @@ fn sua_mot_dong_khong_doi_cho_khac() {
     }
     assert!(khac < 60, "{khac} điểm ảnh đổi ngoài chỗ sửa");
     assert!(t.dong_sua(0).unwrap().iter().any(|x| x.chu == moi), "{moi}");
+}
+
+#[test]
+fn du_lieu_kem_dai_khong_bi_cat() {
+    let mut t = pdf().moi();
+    t.them_trang_anh(&image::RgbImage::from_pixel(595, 842, image::Rgb([255, 255, 255])), 72.0).unwrap();
+    let tu = [TuPdf { c: "một".into(), hop: [50.0, 50.0, 90.0, 64.0] }];
+    // Dài hơn mức 32767 ký tự mà PDFium cắt, có đủ mọi giá trị byte
+    let kem: Vec<u8> = (0..100_000u32).map(|k| (k * 7 % 256) as u8).collect();
+    t.dat_lop_chu(0, &tu, &kem).unwrap();
+    let t2 = pdf().tu_byte(t.thanh_byte().unwrap()).unwrap();
+    assert!(t2.du_lieu_kem(0).unwrap().unwrap() == kem);
 }

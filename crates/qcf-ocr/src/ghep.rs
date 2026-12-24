@@ -41,12 +41,6 @@ fn de_nham(s: &str) -> bool {
     s.contains(['<', '>', '≤', '≥', '±'])
 }
 
-/// Hai engine đọc giống nhau nhưng một bên không chắc: thường là cùng nhầm dấu (ẩ thành ầ, ẳ thành ắ).
-/// Ngưỡng chọn theo số đo: bắt hết các từ nhầm dấu của bộ khó, đánh dấu thêm khoảng 2% số từ.
-fn kem_tin(t: &TuT, v: &TuV) -> bool {
-    t.tin < 90.0 || v.tin < 0.6
-}
-
 enum Cap {
     Hai(usize, usize),
     T(usize),
@@ -123,7 +117,7 @@ pub fn ghep_dong(so: usize, d: &Dong, te: &[TuT], vi: &[TuV], kq: &mut KetQuaTra
     while k < cap.len() {
         if khop(&cap[k]) {
             let Cap::Hai(i, j) = cap[k] else { unreachable!() };
-            kq.tu.push(Tu { c: t[i].0.clone(), hop: hop_t(i), nghi: de_nham(&t[i].0) || kem_tin(&te[i], &vi[j]) || co_khe(i) || co_vet(i), dong: so, tin: Some((te[i].tin / 100.0, vi[j].tin)), ..Default::default() });
+            kq.tu.push(Tu { c: t[i].0.clone(), hop: hop_t(i), nghi: de_nham(&t[i].0) || co_khe(i) || co_vet(i), dong: so, tin: Some((te[i].tin / 100.0, vi[j].tin)), ..Default::default() });
             k += 1;
             continue;
         }
@@ -353,19 +347,6 @@ mod kiem {
             a
         };
         assert!(co_vach_duoi(&ve(true)) && !co_vach_duoi(&ve(false)));
-    }
-
-    #[test]
-    fn khop_nhung_kem_tin_thi_danh_dau() {
-        let k = |t: f32, v: f32| {
-            let mut k = KetQuaTrang::default();
-            let tu = [TuT { tin: t, ..te(&[("lần", 10.0)])[0].clone() }];
-            ghep_dong(0, &dong(), &tu, &[TuV { tin: v, ..vi(&[("lần", 12.0)])[0].clone() }], &mut k);
-            (k.tu[0].nghi, k.tu[0].c.clone())
-        };
-        assert_eq!(k(96.0, 0.92), (false, "lần".into()));
-        assert_eq!(k(87.8, 0.93), (true, "lần".into()));
-        assert_eq!(k(95.0, 0.38), (true, "lần".into()));
     }
 
     #[test]

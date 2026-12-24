@@ -181,6 +181,13 @@ impl TaiLieu {
         Ok((t.rong, t.cao))
     }
 
+    /// Số phần tư vòng trang đang được xoay.
+    pub fn goc_xoay(&self, i: usize) -> Result<i32> {
+        let _g = self.pdf.giu();
+        let t = self.trang(i)?;
+        Ok(unsafe { (self.h().FPDFPage_GetRotation)(t.p) })
+    }
+
     pub fn so_chu_ky(&self) -> usize {
         let _g = self.pdf.giu();
         unsafe { (self.h().FPDF_GetSignatureCount)(self.doc).max(0) as usize }

@@ -23,10 +23,9 @@ def main():
     if RA.exists():
         shutil.rmtree(RA)
     chep(BIN / "QCFineReaderPDF.exe", RA / "QCFineReaderPDF.exe")
-    chep(BIN / "qcf.exe", RA / "qcf.exe")
     chep(G / "cong_cu/pdfium/bin/pdfium.dll", RA / "pdfium.dll")
     chep(next((G / "cong_cu/onnxruntime").rglob("onnxruntime.dll")), RA / "onnxruntime.dll")
-    for t in ["vie.traineddata", "vietocr_giai_ma.onnx", "vietocr_ma_hoa.onnx", "vietocr_ky_tu.json"]:
+    for t in ["vie.traineddata", "vietocr_giai_ma.onnx", "vietocr_ma_hoa.onnx", "vietocr_ky_tu.json", "dau_thanh.onnx"]:
         chep(G / "model" / t, RA / "model" / t)
     # Chỉ lấy các DLL mà tesseract.exe thật sự cần
     co = {p.name.lower(): p for p in TES.glob("*.dll")}
@@ -45,7 +44,7 @@ def main():
     shutil.copytree(C / "pdfium/licenses", RA / "giay_phep/pdfium_thu_vien_kem")
     chep(G / "tai_nguyen/font/GIAY_PHEP.txt", RA / "giay_phep/font_Liberation.txt")
     chep(G / "tai_nguyen/HUONG_DAN.txt", RA / "HUONG_DAN.txt")
-    for e in ["QCFineReaderPDF.exe", "qcf.exe"]:
+    for e in ["QCFineReaderPDF.exe"]:
         la = [d for d in phu_thuoc(RA / e) if d.lower().startswith(("libgcc", "libstdc", "libwinpthread"))]
         if la:
             sys.exit(f"{e} còn phụ thuộc {la}")

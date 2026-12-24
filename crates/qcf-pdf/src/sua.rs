@@ -2,7 +2,7 @@
 use crate::{ffi::MaTran, ffi::P, rong16, Hop, TaiLieu, Trang, TuPdf};
 use anyhow::{bail, Result};
 use image::RgbImage;
-use std::os::raw::{c_char, c_int, c_uint};
+use std::os::raw::{c_char, c_int, c_uint, c_ulong};
 
 const FONT: [&[u8]; 12] = [
     include_bytes!("../../../tai_nguyen/font/QCFSans-Regular.ttf"),
@@ -609,7 +609,8 @@ impl TaiLieu {
     }
 
     /// Ghi lớp chữ ẩn lên trang quét để tìm và chép được chữ. Lớp chữ ẩn cũ bị thay.
-    pub fn dat_lop_chu(&mut self, i: usize, tu: &[TuPdf]) -> Result<()> {
+    /// `kem` là dữ liệu riêng của app đi theo lớp chữ, đọc lại bằng `du_lieu_kem`.
+    pub fn dat_lop_chu(&mut self, i: usize, tu: &[TuPdf], kem: &[u8]) -> Result<()> {
         let pdf = self.pdf.clone();
         let _g = pdf.giu();
         let fo = self.font_kem(&Kieu::default())?;
@@ -623,7 +624,7 @@ impl TaiLieu {
                     (f.FPDFPageObj_Destroy)(o);
                 }
             }
-            for w in tu {
+            for (n, w) in tu.iter().enumerate() {
                 let cao = (w.hop[3] - w.hop[1]).max(2.0);
                 let o = (f.FPDFPageObj_CreateTextObj)(self.doc, fo, cao * 0.9);
                 (f.FPDFText_SetText)(o, rong16(&w.c).as_ptr());
@@ -632,13 +633,57 @@ impl TaiLieu {
                 let sx = ((w.hop[2] - w.hop[0]) / (r - l).max(0.1)).clamp(0.05, 20.0);
                 (f.FPDFPageObj_SetMatrix)(o, &t.ma_tran_chu(w.hop[0], w.hop[3] - cao * 0.2, sx));
                 (f.FPDFTextObj_SetTextRenderMode)(o, 3);
+                if n + 1 == tu.len() && !kem.is_empty() {
+                    let m = (f.FPDFPageObj_AddMark)(o, c"QCFineReader".as_ptr());
+                    for (n, d) in kem.chunks(KHUC_KEM).enumerate() {
+                        (f.FPDFPageObjMark_SetBlobParam)(self.doc, o, m, khoa_kem(n).as_ptr(), d.as_ptr(), d.len() as c_ulong);
+                    }
+                }
                 (f.FPDFPage_InsertObject)(t.p, o);
             }
         }
         self.sinh_noi_dung(&t)
     }
+
+    /// Dữ liệu app đã gửi kèm lớp chữ ẩn của trang, nếu có.
+    pub fn du_lieu_kem(&self, i: usize) -> Result<Option<Vec<u8>>> {
+        let _g = self.pdf.giu();
+        let t = self.trang(i)?;
+        let f = self.h();
+        unsafe {
+            for k in (0..(f.FPDFPage_CountObjects)(t.p)).rev() {
+                let o = (f.FPDFPage_GetObject)(t.p, k);
+                if (f.FPDFPageObj_GetType)(o) != 1 || (f.FPDFTextObj_GetTextRenderMode)(o) != 3 {
+                    continue;
+                }
+                for m in 0..(f.FPDFPageObj_CountMarks)(o).max(0) {
+                    let m = (f.FPDFPageObj_GetMark)(o, m as c_ulong);
+                    let mut ra = vec![];
+                    for k in 0.. {
+                        let mut n = 0;
+                        let mut d = vec![0u8; KHUC_KEM];
+                        if (f.FPDFPageObjMark_GetParamBlobValue)(m, khoa_kem(k).as_ptr(), d.as_mut_ptr(), KHUC_KEM as c_ulong, &mut n) == 0 || n == 0 {
+                            break;
+                        }
+                        ra.extend_from_slice(&d[..(n as usize).min(KHUC_KEM)]);
+                    }
+                    if !ra.is_empty() {
+                        return Ok(Some(ra));
+                    }
+                }
+            }
+        }
+        Ok(None)
+    }
 }
 
+/// PDFium cắt cụt chuỗi dài hơn 32767 ký tự khi đọc lại trang, nên dữ liệu kèm phải chia khúc.
+const KHUC_KEM: usize = 12_000;
+
+/// Tên mục giữ khúc thứ `n` của dữ liệu app trong dấu nội dung của lớp chữ ẩn.
+fn khoa_kem(n: usize) -> std::ffi::CString {
+    std::ffi::CString::new(format!("QCFKetQua{n}")).unwrap()
+}
 
 #[cfg(test)]
 mod kiem {

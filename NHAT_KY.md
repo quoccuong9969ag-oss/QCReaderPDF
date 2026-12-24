@@ -4,6 +4,40 @@
 > chỉ cài đặt trên máy bản final". Không còn điểm dừng giữa các giai đoạn.
 > Bản lưu bền: `/mnt/project-files/qcfinereader/` (sao_luu, goi_goc, mau).
 
+## v1.1.1: sửa lỗi tìm thấy khi test v1.1.0 trên máy đích (24/12/2026)
+
+Đo v1.1.0 trên máy đích (i3-7020U), 11 trang thử: 31 từ sai, 7 từ không được đánh dấu (khoảng 1,4 trên 1.000, mốc là 1; v1.0.1 là 97 và 22). 17,9 đến 23,0 giây/trang, mở app 0,31 giây, xem file 82 MB. Cường nói đã hài lòng với độ chính xác này nên dừng tại đây.
+
+Lỗi và cách sửa:
+
+- ONNX Runtime chỉ cho tạo môi trường một lần mỗi tiến trình, nhưng app bỏ bộ đọc khi nghỉ 90 giây rồi tạo lại. Nay môi trường được giữ đến khi đóng app. Test `nap_lai_sau_khi_bo` hỏng với mã cũ, đạt với mã mới. Trên giao diện: nghỉ quá 90 giây RAM giảm từ 533 xuống 260 MB, OCR lại vẫn chạy.
+- PDF đã lưu nay kèm kết quả OCR trong dấu nội dung của lớp chữ ẩn, nên mở lại còn đủ từ nghi và bảng. PDFium cắt chuỗi dài hơn 32767 ký tự khi đọc lại, nên dữ liệu được chia khúc 12.000 byte. Trang bị đổi cỡ hoặc xoay thì bỏ dữ liệu này và phải OCR lại.
+- Hộp cảnh báo khi xuất đếm theo cùng danh sách với thanh trạng thái.
+
+Đo lại bản Windows (Wine): 200 trang mẫu và thông báo lương cho kết quả trùng từng byte với v1.1.0. Chưa chạy trên máy đích, theo yêu cầu của Cường.
+
+Dở dang, không đưa vào bản này: bộ kiểm dấu mũ, trăng, móc (nhẵn thành nhẫn). Bản huấn luyện nửa chừng bắt 16/16 từ nhầm mũ, báo thừa 8 trên khoảng 23.000 từ.
+
+## v1.1.0: bộ kiểm dấu thanh và gói nhẹ hơn (24/12/2026)
+
+Cường viết lúc 16:37: "tiếp tục hoàn thiện dự án, tối ưu code có thể khiến cho app nhẹ hơn không, đối với các file khó có thể dùng nhiều thời gian hơn để xử lý, khi nào hoàn thành dự án chốt bản cuối cùng thì mới đăng github và cài vào máy".
+
+| Từ sai / sai không đánh dấu / bị đánh dấu | v1.0.1 | v1.1.0 |
+| --- | --- | --- |
+| Bộ dễ nhầm dấu, chưa dùng để chỉnh, 13.103 từ | 152 / 3 / 1.556 | 42 / 2 / 832 |
+| Bộ khó, 6.918 từ | 100 / 0 / 892 | 21 / 0 / 542 |
+| 48 trang báo chí, 26.206 từ | 146 / 18 / 1.816 | 119 / 14 / 1.577 |
+| 200 trang mẫu, bản Windows (Wine) | 293 / 5 / 4.390 | 275 / 3 / 3.791 |
+| Thông báo lương (lỗi ký tự / lỗi dấu / lọt) | 1 / 0 / 0 | 1 / 0 / 0 |
+
+- Không trang nào trong 200 trang kém v0.1.0 hoặc v1.0.1.
+- Đọc lại bằng chính hai engine (8 cách biến đổi ảnh) KHÔNG bắt được lỗi cùng nhầm dấu. Mạng nhỏ 91 nghìn tham số, học trên âm tiết ghép ngẫu nhiên, thì bắt được. Mã huấn luyện ở `scripts/dau_thanh`.
+- Bản huấn luyện đầu làm sai 3 dấu trên thông báo lương thật ("tính" thành "tinh") vì thiếu chữ i có dấu và bụi giấy; đã huấn luyện lại. 1.667 ảnh từ của bản quét thật chỉ dùng để đo, không dùng để huấn luyện.
+- Chữ in hoa đậm "KIỂM" từng bị đổi thành "KIỄM", nên chữ in hoa chỉ được chọn dấu mà một engine đã đọc.
+- Gói tải về từ 186 xuống 106 MB, giải nén từ 233 xuống 144 MB: trọng số VietOCR lưu 16 bit, LTO toàn phần, bỏ `qcf.exe` khỏi gói.
+- KHÔNG giảm được RAM và thời gian: 7 cấu hình ONNX Runtime chênh dưới 6%. Lượng tử hóa 8 bit phần giải mã không nhanh hơn trên cloud mà số từ bị đánh dấu trên trang thử tăng từ 59 lên 100, nên không dùng.
+- Còn lọt: chủ yếu là dấu câu ("...", dấu ngoặc kép kèm dấu phẩy) và nhầm dấu mũ (ă thành â), bộ kiểm chỉ xét dấu thanh.
+
 ## v1.0.1: lỗi tìm thấy khi đo trên máy thật (24/12/2026)
 
 Cài v1.0.0 lên Cuong-PC (i3-7020U, 8 GB, Windows 10 LTSC) theo lệnh "cài" của Cường, đo được:

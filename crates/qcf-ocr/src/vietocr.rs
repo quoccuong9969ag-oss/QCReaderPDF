@@ -3,7 +3,7 @@ use crate::CongCu;
 use anyhow::{anyhow, Context, Result};
 use image::{imageops, GrayImage};
 use ndarray::{Array1, Array4, Array5, ArrayD, Axis};
-use ort::{session::{builder::GraphOptimizationLevel, Session}, value::Tensor};
+use ort::{environment::Environment, session::{builder::GraphOptimizationLevel, Session}, value::Tensor};
 use qcf_image::{Dong, dong::LE};
 use std::collections::BTreeMap;
 
@@ -27,7 +27,7 @@ pub struct VietOcr {
     ky_tu: Vec<char>,
 }
 
-fn loi<E: std::fmt::Display>(e: E) -> anyhow::Error {
+pub(crate) fn loi<E: std::fmt::Display>(e: E) -> anyhow::Error {
     anyhow!("ONNX Runtime: {e}")
 }
 
@@ -55,25 +55,37 @@ pub fn chia_doan(d: &Dong) -> Vec<(i32, i32)> {
     ra
 }
 
+/// Môi trường ONNX Runtime: mỗi tiến trình chỉ được có một, các model dùng chung.
+/// Giữ đến hết tiến trình, vì ONNX Runtime không cho tạo lại sau khi đã bỏ bộ đọc cũ.
+pub(crate) fn moi_truong(cc: &CongCu) -> Result<Environment> {
+    static MT: std::sync::Mutex<Option<Environment>> = std::sync::Mutex::new(None);
+    let mut mt = MT.lock().unwrap_or_else(|e| e.into_inner());
+    if mt.is_none() {
+        *mt = Some(ort::init_from(&cc.onnxruntime).map_err(loi)?.with_telemetry(false).build().map_err(loi)?);
+    }
+    Ok(mt.clone().unwrap())
+}
+
+/// Mở một model trong thư mục model.
+pub(crate) fn mo(mt: &Environment, cc: &CongCu, ten: &str, luong: usize) -> Result<Session> {
+    Session::builder(mt)
+        .map_err(loi)?
+        .with_optimization_level(GraphOptimizationLevel::Level3)
+        .map_err(loi)?
+        .with_intra_threads(luong)
+        .map_err(loi)?
+        // Không quay vòng chờ việc: để CPU cho Tesseract đang chạy song song
+        .with_config_entry("session.intra_op.allow_spinning", "0")
+        .map_err(loi)?
+        .commit_from_file(cc.model.join(ten))
+        .map_err(loi)
+        .with_context(|| format!("Không nạp được {ten}"))
+}
+
 impl VietOcr {
-    pub fn nap(cc: &CongCu, luong: usize) -> Result<Self> {
-        let mt = ort::init_from(&cc.onnxruntime).map_err(loi)?.with_telemetry(false).build().map_err(loi)?;
-        let mo = |ten: &str| -> Result<Session> {
-            Session::builder(&mt)
-                .map_err(loi)?
-                .with_optimization_level(GraphOptimizationLevel::Level3)
-                .map_err(loi)?
-                .with_intra_threads(luong)
-                .map_err(loi)?
-                // Không quay vòng chờ việc: để CPU cho Tesseract đang chạy song song
-                .with_config_entry("session.intra_op.allow_spinning", "0")
-                .map_err(loi)?
-                .commit_from_file(cc.model.join(ten))
-                .map_err(loi)
-                .with_context(|| format!("Không nạp được {ten}"))
-        };
+    pub(crate) fn nap(mt: &Environment, cc: &CongCu, luong: usize) -> Result<Self> {
         let ky_tu: String = serde_json::from_str(&std::fs::read_to_string(cc.model.join("vietocr_ky_tu.json"))?)?;
-        Ok(Self { ma_hoa: mo("vietocr_ma_hoa.onnx")?, giai_ma: mo("vietocr_giai_ma.onnx")?, ky_tu: ky_tu.chars().collect() })
+        Ok(Self { ma_hoa: mo(mt, cc, "vietocr_ma_hoa.onnx", luong)?, giai_ma: mo(mt, cc, "vietocr_giai_ma.onnx", luong)?, ky_tu: ky_tu.chars().collect() })
     }
 
     pub fn doc_dong(&mut self, dong: &[Dong]) -> Result<Vec<Vec<TuV>>> {

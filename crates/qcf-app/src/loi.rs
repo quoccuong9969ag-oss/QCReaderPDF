@@ -125,7 +125,8 @@ impl Loi {
             .map(|i| {
                 let (rong, cao) = t.co_trang(i)?;
                 self.ma_moi += 1;
-                Ok(TrangMo { ma: self.ma_moi, rong, cao, kq: None, ocr: false, co_bang: false })
+                let kq = doc_trang::kq_da_luu(t, i);
+                Ok(TrangMo { ma: self.ma_moi, rong, cao, ocr: kq.is_some(), kq, co_bang: false })
             })
             .collect()
     }
@@ -155,7 +156,7 @@ impl Loi {
         let mut b = self.pdf.tu_byte(t.thanh_byte()?)?;
         for (i, tr) in self.trang.iter().enumerate().filter(|(_, t)| t.ocr) {
             if let Some(k) = &tr.kq {
-                b.dat_lop_chu(i, &doc_trang::lop_chu(k))?;
+                doc_trang::ghi_lop_chu(&mut b, i, k)?;
             }
         }
         let cam: Vec<&Path> = self.nguon.iter().map(PathBuf::as_path).collect();
@@ -476,7 +477,12 @@ impl Loi {
             self.tim.clear();
             for i in 0..self.trang.len() {
                 self.nap_chu(i)?;
-                let Some(k) = &self.trang[i].kq else { continue };
+                // Trang quét chưa OCR nhưng có lớp chữ ẩn của phần mềm khác hoặc bản app cũ: vẫn tìm được
+                let an = match self.trang[i].kq {
+                    None => Some(doc_trang::lay_chu(self.tl.as_ref().unwrap(), i, &self.td)?),
+                    _ => None,
+                };
+                let k = an.as_ref().or(self.trang[i].kq.as_ref()).unwrap();
                 // Tìm trong chuỗi nối mọi từ, để cụm từ vắt qua hai dòng vẫn thấy
                 let tu: Vec<String> = k.tu.iter().map(|w| w.c.to_lowercase()).collect();
                 let mut dau = vec![];
@@ -543,6 +549,8 @@ impl Loi {
             (_, Some(w)) => {
                 if let Some(g) = &w.goi_y {
                     format!("Gần giống \"{g}\" trong từ điển riêng")
+                } else if w.doc.as_ref().is_some_and(|d| d.0 == d.1) {
+                    "Dấu trên hình khác với chữ hai bộ đọc trả về".into()
                 } else if w.doc.is_some() {
                     "Hai cách đọc khác nhau".into()
                 } else if w.nghi {
@@ -560,8 +568,12 @@ impl Loi {
         let mut ra: Vec<(&'static str, String)> = vec![];
         if let Some(w) = self.tu_soat() {
             if let Some((t, v)) = &w.doc {
-                ra.push(("VietOCR", v.clone()));
-                ra.push(("Tesseract", t.clone()));
+                if t == v {
+                    ra.push(("Hai bộ đọc", v.clone()));
+                } else {
+                    ra.push(("VietOCR", v.clone()));
+                    ra.push(("Tesseract", t.clone()));
+                }
             }
             if let Some(g) = &w.goi_y {
                 ra.push(("Từ điển", g.clone()));
@@ -670,7 +682,7 @@ impl Loi {
         let mut m = t.tach(ds)?;
         for (n, &i) in ds.iter().enumerate() {
             if let Some(k) = self.trang[i].kq.as_ref().filter(|_| self.trang[i].ocr) {
-                m.dat_lop_chu(n, &doc_trang::lop_chu(k))?;
+                doc_trang::ghi_lop_chu(&mut m, n, k)?;
             }
         }
         let cam: Vec<&Path> = self.nguon.iter().map(PathBuf::as_path).collect();
@@ -1055,6 +1067,42 @@ mod kiem {
         let t = pdf().mo_tep(&q).unwrap();
         let c: Vec<String> = t.dong_tu(0).unwrap().into_iter().flatten().map(|w| w.c).collect();
         assert!(c.contains(&"sản".to_string()) && c.contains(&"nghỉ".to_string()), "{c:?}");
+    }
+
+    #[test]
+    fn mo_lai_file_da_luu_con_nguyen_ket_qua() {
+        let (mut l, p) = mo_mau("molai");
+        let ma = l.trang[0].ma;
+        l.nhan_kq(ma, kq(&[("Chế", false), ("thái", true), ("nghỉ", false)]));
+        l.trang[0].kq.as_mut().unwrap().tu[2].so_lieu = true;
+        let truoc = l.ds_soat();
+        assert_eq!(truoc.len(), 3);
+        let (q, r) = (p.with_file_name("lan1.pdf"), p.with_file_name("lan2.pdf"));
+        l.luu(&q).unwrap();
+        l.mo(&q).unwrap();
+        // Trang đã OCR: tìm được chữ, còn đủ chỗ cần soát; trang kia vẫn là bản quét
+        assert!(l.trang[0].ocr && !l.can_ocr(0) && l.can_ocr(1));
+        assert_eq!(l.ds_soat(), truoc);
+        assert_eq!(l.tim("chế thái").unwrap(), (1, 1));
+        // Soát tiếp rồi lưu: lần mở sau thấy chữ đã sửa, không thấy chữ cũ
+        assert!(l.soat_ke());
+        l.xac_nhan("thai");
+        l.luu(&r).unwrap();
+        l.mo(&r).unwrap();
+        assert_eq!((l.ds_soat().len(), l.tim("chế thai").unwrap(), l.tim("thái").unwrap()), (2, (1, 1), (0, 0)));
+        // File do bản app cũ lưu chỉ có lớp chữ ẩn: tìm được nhưng vẫn phải OCR
+        let mut t = pdf().mo_tep(&p).unwrap();
+        t.dat_lop_chu(0, &doc_trang::lop_chu(&kq(&[("chữ", false), ("cũ", false)])), b"").unwrap();
+        let cu = p.with_file_name("cu.pdf");
+        t.luu(&cu, &[]).unwrap();
+        l.mo(&cu).unwrap();
+        assert!(l.can_ocr(0) && l.tim("chữ cũ").unwrap() == (1, 1));
+        l.mo(&r).unwrap();
+        // Xoay nửa vòng: cỡ trang giữ nguyên nhưng vị trí chữ cũ đã sai, phải OCR lại
+        l.xoay(&[0], 2).unwrap();
+        l.luu(&q.with_file_name("xoay.pdf")).unwrap();
+        l.mo(&q.with_file_name("xoay.pdf")).unwrap();
+        assert!(!l.trang[0].ocr && l.can_ocr(0));
     }
 
     #[test]

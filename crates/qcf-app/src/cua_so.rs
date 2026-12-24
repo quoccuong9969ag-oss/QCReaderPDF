@@ -730,7 +730,14 @@ fn mo_tep(p: &Path) {
             a.l.toi_trang(0);
             a.nap_cot(&[]);
             let can = a.l.ds_can_ocr().len();
-            a.nhan(&if can > 0 { format!("{can} trang là bản quét. Bấm OCR để đọc chữ") } else { "File đã có sẵn chữ".into() });
+            let soat = a.l.ds_soat().len();
+            a.nhan(&if can > 0 {
+                format!("{can} trang là bản quét. Bấm OCR để đọc chữ")
+            } else if soat > 0 {
+                format!("Mở lại file đã OCR, còn {soat} chỗ chưa soát. Bấm F8 để soát tiếp")
+            } else {
+                "File đã có sẵn chữ".into()
+            });
             a.cap_nhat();
             if la_anh(p) || can > 0 {
                 canh_bao_dpi(p);
@@ -772,8 +779,8 @@ fn xuat(id: usize) {
         Ok(b) => b,
         Err(e) => return bao_loi(e),
     };
-    let con = a.l.trang.iter().filter_map(|t| t.kq.as_ref()).flat_map(|k| &k.tu).filter(|w| w.nghi).count() + a.l.trang.iter().filter_map(|t| t.kq.as_ref()).map(|k| k.canh_bao.len()).sum::<usize>();
-    if con > 0 && hop_bao(&format!("Còn {con} chỗ chưa soát. File xuất ra có thể sai ở các chỗ này{}.\n\nVẫn xuất?", if id == X_TXT { "" } else { " (từ chưa soát được tô vàng)" }), MB_YESNO | MB_ICONWARNING) != IDYES {
+    let con = a.l.ds_soat().len();
+    if con > 0 && hop_bao(&format!("Còn {con} chỗ chưa soát. File xuất ra có thể sai ở các chỗ này{}.\n\nVẫn xuất?", if id == X_TXT { "" } else { " (từ nghi sai được tô vàng)" }), MB_YESNO | MB_ICONWARNING) != IDYES {
         return;
     }
     let (loc, duoi): (&[(&str, &str)], &str) = match id {

@@ -6,6 +6,8 @@ authors.workspace = true
 publish.workspace = true
 
 [dependencies]
+serde.workspace = true
+serde_json.workspace = true
 anyhow.workspace = true
 docx-rs = "0.4.22"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
@@ -16,6 +18,4 @@ rust_xlsxwriter = "0.107"
 
 [dev-dependencies]
 calamine = "0.40"
-serde.workspace = true
-serde_json.workspace = true
 zip = "8"
