@@ -31,6 +31,13 @@ Cổng cũ chạy lại bằng bản Windows (Wine): 200 trang có 335 lỗi ký
 
 Ngưỡng độ tin chọn trên chính hai bộ này, nên trang thật có thể khác. 18 từ còn lọt gần như đều là dấu câu.
 
+### Đo v1.0.1 trên Cuong-PC và cài đặt (24/12/2026, 16:00)
+
+- 8 trang thử (mỗi trang 461 từ, một nội dung vẽ bằng 8 kiểu chữ): từ sai không được đánh dấu giảm từ 23 xuống 13, tức khoảng 3,5/1.000. Bộ này CHƯA đạt mốc 1/1.000. Tổng số từ sai vẫn là 50.
+- Chỗ còn lọt: cẩn thành cần, Quyển thành Quyền, phấn thành phần, đổ thành đồ, bấc thành bắc. Cả hai engine cùng đọc sai và cùng tự tin, nên không bắt được bằng độ tin.
+- 17,9 đến 20,7 giây/trang; từ bị đánh dấu tăng 25%.
+- Release v1.0.1 tạo bằng gh trên Cuong-PC, tải về lại khớp SHA-256. App cài ở `C:\Program Files\QCFineReaderPDF`, chạy không cần quyền quản trị; OCR trong cửa sổ, menu và từ điển riêng đều chạy đúng. Bản v1.0.0 tạm đã vào Thùng rác.
+
 ## Giai đoạn 10: phát hành v1.0.0 (24/12/2026)
 
 - Cường ra lệnh lúc 11:16: "phát hành v1.0.0 trước, đợi lệnh rồi rồi cài trên máy". Vì vậy phát hành TRƯỚC khi chạy cổng trên máy đích, khác với kế hoạch gốc.
