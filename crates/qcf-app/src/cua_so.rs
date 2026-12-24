@@ -209,6 +209,21 @@ const LOC_ANH: &[(&str, &str)] = &[("Ảnh", "*.png;*.jpg;*.jpeg;*.tif;*.tiff;*.
 
 // ---- Dựng cửa sổ ----
 
+/// Từ điển riêng nằm trong hồ sơ của người dùng, vì thư mục app có thể chỉ đọc (Program Files).
+/// Bản cũ để cạnh file .exe thì chép sang một lần.
+fn noi_tu_dien(canh: &Path) -> PathBuf {
+    let cu = canh.join("tu_dien.txt");
+    let Some(goc) = std::env::var_os("APPDATA").map(|p| PathBuf::from(p).join("QCFineReaderPDF")) else { return cu };
+    let moi = goc.join("tu_dien.txt");
+    if std::fs::create_dir_all(&goc).is_err() {
+        return cu;
+    }
+    if !moi.exists() && cu.exists() && std::fs::copy(&cu, &moi).is_err() {
+        return cu;
+    }
+    moi
+}
+
 pub fn chay() {
     unsafe {
         SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
@@ -241,7 +256,7 @@ pub fn chay() {
             PostMessageW(bao as HWND, TIN_OCR, 0, 0);
         });
         let a = Box::new(App {
-            l: Loi::moi(pdf, canh.join("tu_dien.txt")), ocr, chinh, xem: null_mut(), khung: null_mut(), ds: null_mut(), tim: null_mut(), trang_thai: null_mut(), nut: vec![], sua: null_mut(),
+            l: Loi::moi(pdf, noi_tu_dien(&canh)), ocr, chinh, xem: null_mut(), khung: null_mut(), ds: null_mut(), tim: null_mut(), trang_thai: null_mut(), nut: vec![], sua: null_mut(),
             soat: vec![], lo: vec![], kiem: null_mut(), kiem_nhan: null_mut(), font: null_mut(), dpi, kieu_khung: Khung::An, hien_cot: false, lo_tt: None, da_luu: None, keo: None, anh_nho: vec![],
             loi_nhan: "Bấm Mở hoặc kéo file PDF vào cửa sổ".into(),
         });
@@ -354,7 +369,7 @@ impl App {
             x += p(w) + p(4);
         }
         let rt = (r - x - p(12)).clamp(p(80), p(240));
-        dat(self.tim, r - rt - p(6), p(7), rt, p(26));
+        dat(self.tim, r - rt - p(6), p(9), rt, p(22));
         let (tren, day) = (p(40), c - p(24));
         dat(self.trang_thai, p(8), day, r - p(16), p(24));
         let cot = if self.hien_cot { p(150) } else { 0 };
@@ -456,7 +471,7 @@ impl App {
         self.l.chan_cuon();
         let l = &self.l;
         for (b, tong, trang, vt) in [(SB_VERT, l.cao_tong(), l.vh, l.cy), (SB_HORZ, l.rong_tong(), l.vw, l.cx)] {
-            let s = SCROLLINFO { cbSize: std::mem::size_of::<SCROLLINFO>() as u32, fMask: SIF_ALL | SIF_DISABLENOSCROLL, nMin: 0, nMax: (tong - 1).max(0), nPage: trang.max(0) as u32, nPos: vt, nTrackPos: 0 };
+            let s = SCROLLINFO { cbSize: std::mem::size_of::<SCROLLINFO>() as u32, fMask: SIF_ALL | if b == SB_VERT { SIF_DISABLENOSCROLL } else { 0 }, nMin: 0, nMax: (tong - 1).max(0), nPage: trang.max(0) as u32, nPos: vt, nTrackPos: 0 };
             unsafe { SetScrollInfo(self.xem, b, &s, 1) };
         }
     }

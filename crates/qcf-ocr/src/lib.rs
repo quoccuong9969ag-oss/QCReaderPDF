@@ -30,6 +30,9 @@ pub struct Tu {
     /// Cách đọc của Tesseract và VietOCR, chỉ có khi hai bên lệch nhau.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub doc: Option<(String, String)>,
+    /// Độ tin của Tesseract và VietOCR (0 đến 1) khi hai bên đọc giống nhau.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tin: Option<(f32, f32)>,
     /// Số lô, ngày, hàm lượng, kết quả: cần xác nhận dù hai engine khớp.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub so_lieu: bool,

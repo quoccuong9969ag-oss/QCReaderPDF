@@ -422,4 +422,29 @@ mod kiem {
         let b = lam_sach(&a, 300.0).bang();
         assert_eq!(b.iter().map(|b| (b.hang, b.cot, b.o.len())).collect::<Vec<_>>(), [(5, 4, 20)]);
     }
+
+    /// Dòng chữ giả: thân chữ là khối đặc, sau đó là các dấu nằm xa thân chữ dần.
+    #[test]
+    fn dau_cau_cuoi_dong_khong_bi_cat() {
+        let mut a = RgbImage::from_pixel(1200, 400, Rgb([255, 255, 255]));
+        let mut to = |x0: u32, y0: u32, x1: u32, y1: u32| (y0..y1).for_each(|y| (x0..x1).for_each(|x| a.put_pixel(x, y, Rgb([0; 3]))));
+        for d in [100, 200] {
+            for c in 0..12 {
+                to(100 + c * 34, d, 122 + c * 34, d + 32);
+            }
+        }
+        // Dòng một: ba chấm rồi ngoặc kép rồi chấm
+        for x in [506, 520, 534] {
+            to(x, 127, x + 5, 132);
+        }
+        to(546, 90, 550, 102);
+        to(554, 90, 558, 102);
+        to(566, 127, 571, 132);
+        // Hạt bụi lơ lửng xa dòng thì không được nhận
+        to(700, 160, 705, 165);
+        let d = cat_dong(&lam_sach(&a, 300.0));
+        assert_eq!(d.len(), 2);
+        assert!((569..=573).contains(&d[0].o[2]), "{:?}", d[0].o);
+        assert!((494..=498).contains(&d[1].o[2]), "{:?}", d[1].o);
+    }
 }

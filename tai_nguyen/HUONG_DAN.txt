@@ -33,6 +33,7 @@ Bấm Xuất:
 
 TỪ ĐIỂN RIÊNG
 Bấm chuột phải vào trang, chọn Từ điển riêng. Mỗi dòng một tên nguyên liệu hoặc nhà cung cấp.
+Từ điển lưu trong %APPDATA%\QCFineReaderPDF, mỗi người dùng Windows một bản.
 App chỉ gợi ý theo từ điển, không tự sửa.
 
 PHÍM TẮT

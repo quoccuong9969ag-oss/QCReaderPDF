@@ -14,3 +14,4 @@
 *.traineddata
 *.zip
 *.bundle
+__pycache__/

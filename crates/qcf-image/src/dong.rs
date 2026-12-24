@@ -362,6 +362,38 @@ pub fn cat_dong(t: &TrangSach) -> Vec<Dong> {
             cho.retain(|&i| dong_cua[i] == usize::MAX);
         }
     }
+    // Dấu ở chân dòng đứng sau dấu khác ("...", "\"."): không gần chữ nào nhưng nối tiếp nhau trên chân chữ
+    cho.sort_by_key(|&i| tp[i].o[0]);
+    cho.retain(|&i| {
+        let o = tp[i].o;
+        let (r, c) = (rong(&o), cao(&o));
+        if r * 100 > hm * 40 || c * 100 > hm * 50 || r * 100 < hm * 7 || c * 100 < hm * 7 || tp[i].dt < 9 {
+            return true;
+        }
+        let quanh: Vec<usize> = (((o[0] - hm * 8) / COT).max(0)..=(o[2] / COT).min(so_cot - 1)).flat_map(|c| cot[c as usize].iter().copied()).collect();
+        let j = quanh
+            .iter()
+            .copied()
+            .filter(|&j| {
+                let b = tp[j].o;
+                let dx = o[0] - b[2];
+                if dx < -2 || dx * 100 > hm * 55 || b[1] > o[3] + hm * 12 / 10 || o[1] - b[3] > hm * 12 / 10 || bi_chan(&b, &o) {
+                    return false;
+                }
+                let mut chan: Vec<i32> = quanh.iter().filter(|&&k| dong_cua[k] == dong_cua[j] && la_chinh.contains(&k)).map(|&k| tp[k].o[3]).collect();
+                let y = trung_vi(&mut chan);
+                let g = (o[1] + o[3]) / 2;
+                // Dấu ngoặc kép đứng sau dấu chấm thì nằm cao, chỉ nối qua một dấu khác
+                let cao = !la_chinh.contains(&j) && g > y - hm * 160 / 100 && g < y - hm * 60 / 100;
+                !chan.is_empty() && (cao || g > y - hm * 25 / 100 && g < y + hm * 20 / 100)
+            })
+            .min_by_key(|&j| o[0] - tp[j].o[2]);
+        let Some(j) = j else { return true };
+        dong_cua[i] = dong_cua[j];
+        nhom[dong_cua[j]].push(i);
+        them(&mut cot, i);
+        false
+    });
     con_lai.extend(cho);
     // Mảnh thấp không gắn được vào đâu: các mảnh từng nối nhau thành một dòng riêng
     let mut rieng: std::collections::BTreeMap<usize, Vec<usize>> = Default::default();

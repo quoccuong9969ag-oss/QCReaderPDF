@@ -13,14 +13,16 @@ Tải file `.zip` trong mục Releases, giải nén cả thư mục rồi mở `
 | Chỉ tiêu | Kết quả |
 | --- | --- |
 | 200 trang mẫu tổng hợp, 38.245 từ | 335 lỗi ký tự, 293 từ sai |
-| Từ sai không được đánh dấu | 0,26 trên 1.000 từ |
+| Từ sai không được đánh dấu, 200 trang mẫu | 0,13 trên 1.000 từ |
+| Từ sai không được đánh dấu, 48 trang câu báo chí (26.206 từ) | 0,69 trên 1.000 từ |
 | Ô bảng sót không cảnh báo | 0 |
 
-Đo bằng bản Windows chạy giả lập (Wine).
+200 trang đo bằng bản Windows chạy giả lập (Wine), 48 trang đo bằng bản Linux.
+
+v1.0.0 trên máy i3-7020U, 8 GB, Windows 10: 19 đến 21 giây mỗi trang, RAM cao nhất 476 MB khi đọc chữ, mở app khoảng 0,2 giây.
 
 ## Giới hạn đã biết
 
-- Chưa kiểm tốc độ, RAM, thời gian mở app và giao diện trên Windows 10 thật.
 - Hai bộ đọc chữ vẫn có thể cùng đọc sai một chỗ. Phải đối chiếu số liệu quan trọng với bản gốc.
 - "Che một vùng" không xóa ảnh quét bên dưới, không dùng để giấu thông tin mật.
 - Trọng số VietOCR không có giấy phép riêng, cần làm rõ trước khi chia sẻ công khai.

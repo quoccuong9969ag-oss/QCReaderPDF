@@ -4,6 +4,33 @@
 > chỉ cài đặt trên máy bản final". Không còn điểm dừng giữa các giai đoạn.
 > Bản lưu bền: `/mnt/project-files/qcfinereader/` (sao_luu, goi_goc, mau).
 
+## v1.0.1: lỗi tìm thấy khi đo trên máy thật (24/12/2026)
+
+Cài v1.0.0 lên Cuong-PC (i3-7020U, 8 GB, Windows 10 LTSC) theo lệnh "cài" của Cường, đo được:
+
+| Chỉ tiêu | v1.0.0 trên Cuong-PC | Mốc |
+| --- | --- | --- |
+| Tốc độ | 18,6 đến 20,2 giây/trang (đo ngoài: 19,4 đến 21,0) | tối đa 20, xấp xỉ mốc |
+| RAM khi đọc chữ | cao nhất 476 MB | 1,5 GB |
+| RAM khi xem | 43,7 MB | 150 MB |
+| Mở app | 0,15 đến 0,2 giây | 1 giây |
+
+- **Số đo 0,26/1.000 của v1.0.0 quá lạc quan.** 200 trang mẫu chỉ dùng 60 câu lặp lại. Trang thử mới trên máy thật (461 từ, Times New Roman): 9 từ sai, 6 từ không được đánh dấu.
+- Làm hai bộ thử mới, không đưa vào Git: 48 trang câu báo chí (26.206 từ, từ UD_Vietnamese-VTB, CC BY-SA 4.0, chỉ dùng để thử) và 8 trang khó toàn từ có dấu chồng (6.918 từ).
+- Nguyên nhân 1: "..." và dấu chấm sau ngoặc kép bị coi là hạt bụi khi cắt dòng. Đã sửa trong `cat_dong`.
+- Nguyên nhân 2: cả hai engine cùng nhầm dấu (ẩ thành ầ, ẳ thành ắ). Khi đó một bên thường có độ tin thấp, nên nay đánh dấu nếu Tesseract dưới 0,90 hoặc VietOCR dưới 0,60.
+- Bộ thử có 4 kiểu từ dùng chữ "Ð" (U+00D0) của nguồn thay cho "Đ" (U+0110). Hai chữ in ra giống hệt nhau, nên sửa ở dữ liệu nguồn; không phải nới cổng.
+
+| Từ sai không được đánh dấu | v1.0.0 | v1.0.1 |
+| --- | --- | --- |
+| 48 trang báo chí | 4,58/1.000 | 0,69/1.000 |
+| 8 trang khó (đo sau khi sửa dấu câu) | 11 từ | 0 từ |
+| Từ bị đánh dấu, 48 trang | khoảng 1.260 | 1.816 (6,9% số từ) |
+
+Cổng cũ chạy lại bằng bản Windows (Wine): 200 trang có 335 lỗi ký tự, 293 từ sai, 5 từ không được đánh dấu (0,13/1.000), 0 ô bảng sót, không trang nào kém v0.1.0; từ bị đánh dấu tăng từ 3.311 lên 4.390. Thông báo lương: 1 lỗi ký tự, 0 lỗi dấu, 0 từ sai lọt.
+
+Ngưỡng độ tin chọn trên chính hai bộ này, nên trang thật có thể khác. 18 từ còn lọt gần như đều là dấu câu.
+
 ## Giai đoạn 10: phát hành v1.0.0 (24/12/2026)
 
 - Cường ra lệnh lúc 11:16: "phát hành v1.0.0 trước, đợi lệnh rồi rồi cài trên máy". Vì vậy phát hành TRƯỚC khi chạy cổng trên máy đích, khác với kế hoạch gốc.

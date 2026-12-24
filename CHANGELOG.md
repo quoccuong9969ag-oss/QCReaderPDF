@@ -1,5 +1,11 @@
 # Thay đổi
 
+## 1.0.1 - 2026-12-24
+- Sửa: dấu câu cuối từ như "..." hoặc dấu chấm sau ngoặc kép bị cắt khỏi ảnh nên đọc thiếu mà không báo.
+- Đánh dấu thêm các từ hai engine đọc giống nhau nhưng một bên không chắc, để bắt lỗi cùng nhầm dấu (ẩ thành ầ).
+- Từ điển riêng chuyển sang %APPDATA%\QCFineReaderPDF, để app chạy được từ C:\Program Files.
+- Thanh cuộn ngang chỉ hiện khi cần; chữ gợi ý trong ô Tìm nằm giữa ô.
+
 ## 1.0.0 - 2026-12-24
 - Bản phát hành đầu tiên, tính năng như 0.9.0.
 - Thêm README và ghi rõ giới hạn đã biết.
