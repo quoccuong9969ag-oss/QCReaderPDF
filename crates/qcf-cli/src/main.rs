@@ -99,7 +99,9 @@ fn noi_dung(tep: &Path) -> Result<Vec<qcf_ocr::KetQuaTrang>> {
     (0..t.so_trang())
         .map(|i| {
             if !qcf_export::trang::can_ocr(&t, i)? {
-                return qcf_export::trang::lay_chu(&t, i, &Default::default());
+                let mut k = qcf_export::trang::lay_chu(&t, i, &Default::default())?;
+                qcf_export::trang::them_bang(&t, i, &mut k)?;
+                return Ok(k);
             }
             if may.is_none() {
                 may = Some(qcf_ocr::MayDoc::moi(cc.clone(), 4)?);

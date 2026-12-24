@@ -50,6 +50,8 @@ pub struct DongSua {
     pub chan: f32,
     /// Số thứ tự các đối tượng chữ trên trang.
     pub(crate) dt: Vec<c_int>,
+    /// Chữ của từng đối tượng; true nếu trước nó có dấu cách do khoảng trống chứ không phải ký tự.
+    pub(crate) manh: Vec<(String, bool)>,
 }
 
 /// Một đoạn văn gồm các dòng liền nhau.
@@ -72,6 +74,59 @@ pub struct KetQuaSua {
     pub thay_font: bool,
     pub rong_cu: f32,
     pub rong_moi: f32,
+}
+
+/// So chữ mới với các đối tượng của dòng: (số đối tượng đầu giữ nguyên, số đối tượng cuối giữ nguyên, chữ ở giữa).
+/// Khi có chữ mới, luôn còn ít nhất một đối tượng ở giữa để lấy font và vị trí.
+fn phan_doi(manh: &[(String, bool)], moi: &str) -> (usize, usize, String) {
+    // Chữ của từng đối tượng sau khi gộp khoảng trắng, nối lại đúng bằng chữ của dòng
+    let mut v: Vec<String> = vec![];
+    let mut cach = true;
+    for (c, truoc) in manh {
+        let mut s = String::new();
+        for k in truoc.then_some(' ').into_iter().chain(c.chars()) {
+            if k.is_whitespace() {
+                if !cach {
+                    s.push(' ');
+                }
+                cach = true;
+            } else {
+                s.push(k);
+                cach = false;
+            }
+        }
+        v.push(s);
+    }
+    if let Some(c) = v.last_mut() {
+        *c = c.trim_end().into();
+    }
+    let n = v.len();
+    let (mut p, mut dau) = (0, 0);
+    while p < n && moi[dau..].starts_with(&v[p]) {
+        dau += v[p].len();
+        p += 1;
+    }
+    let (mut s, mut cuoi) = (0, moi.len());
+    while s < n - p && cuoi >= dau + v[n - 1 - s].len() && moi[dau..cuoi].ends_with(&v[n - 1 - s]) {
+        cuoi -= v[n - 1 - s].len();
+        s += 1;
+    }
+    if p + s == n && !moi[dau..cuoi].is_empty() {
+        // Chỉ chèn thêm: viết lại luôn đối tượng đứng trước
+        if p > 0 {
+            p -= 1;
+            dau -= v[p].len();
+        } else if s > 0 {
+            s -= 1;
+            cuoi += v[n - 1 - s].len();
+        }
+    }
+    let mut g = &moi[dau..cuoi];
+    // Dấu cách đầu do khoảng trống tạo ra thì vị trí đối tượng đã tính sẵn
+    if p < n && manh[p].1 {
+        g = g.strip_prefix(' ').unwrap_or(g);
+    }
+    (p, s, g.to_string())
 }
 
 impl TaiLieu {
@@ -158,18 +213,25 @@ impl TaiLieu {
             let co = m.kieu.co.max(1.0);
             let khop = dong
                 .iter_mut()
-                .filter(|(d, _)| (d.chan - m.chan).abs() < co * 0.25 && m.hop[0] - d.hop[2] < co * 1.2 && m.hop[0] > d.hop[0] - 0.1)
+                .filter(|(d, _)| {
+                    // Cùng chân chữ, hoặc chữ nhỏ viết cao, viết thấp như ® và chỉ số
+                    let nho = co < d.kieu.co * 0.8 && m.hop[1] > d.hop[1] - d.kieu.co * 0.35 && m.hop[3] < d.hop[3] + d.kieu.co * 0.35;
+                    (d.chan - m.chan).abs() < co * 0.25 || nho
+                })
+                .filter(|(d, _)| m.hop[0] - d.hop[2] < co * 1.2 && m.hop[0] > d.hop[0] - 0.1)
                 .max_by(|a, b| a.0.hop[2].total_cmp(&b.0.hop[2]));
             if let Some((d, _)) = khop {
                 let khe = m.hop[0] - d.hop[2];
-                if khe > co * 0.14 && !d.chu.ends_with(' ') && !m.chu.starts_with(' ') {
+                let cach = khe > co * 0.14 && !d.chu.ends_with(' ') && !m.chu.starts_with(' ');
+                if cach {
                     d.chu.push(' ');
                 }
                 d.chu.push_str(&m.chu);
+                d.manh.push((m.chu, cach));
                 d.hop = [d.hop[0].min(m.hop[0]), d.hop[1].min(m.hop[1]), d.hop[2].max(m.hop[2]), d.hop[3].max(m.hop[3])];
                 d.dt.push(m.k);
             } else {
-                dong.push((DongSua { chu: m.chu, hop: m.hop, kieu: m.kieu, chan: m.chan, dt: vec![m.k] }, 0.0));
+                dong.push((DongSua { chu: m.chu.clone(), hop: m.hop, kieu: m.kieu, chan: m.chan, dt: vec![m.k], manh: vec![(m.chu, false)] }, 0.0));
             }
         }
         let mut ra: Vec<DongSua> = dong.into_iter().map(|d| d.0).collect();
@@ -239,7 +301,7 @@ impl TaiLieu {
 
     /// Thay chữ của một dòng. `cu` là dòng lấy từ `dong_sua` ngay trước đó. Chữ rỗng nghĩa là xóa dòng.
     pub fn sua_dong(&mut self, i: usize, cu: &DongSua, chu: &str) -> Result<KetQuaSua> {
-        let chu = chu.trim();
+        let chu = &chu.split_whitespace().collect::<Vec<_>>().join(" ")[..];
         let kem = if chu.is_empty() { crate::rong() } else { let _g = self.pdf.clone(); let _g = _g.giu(); self.font_kem(&cu.kieu)? };
         let _g = self.pdf.giu();
         let t = self.trang(i)?;
@@ -249,43 +311,56 @@ impl TaiLieu {
             if ds.iter().any(|o| o.is_null() || (f.FPDFPageObj_GetType)(*o) != 1) {
                 bail!("Trang đã thay đổi, hãy chọn lại dòng");
             }
+            // Chỉ thay những đối tượng có chữ đổi, để phần còn lại của dòng giữ nguyên font và kiểu
+            let (p, s, giua) = phan_doi(&cu.manh, chu);
+            let (doi, sau) = (&ds[p..ds.len() - s], &ds[ds.len() - s..]);
+            let bien = |ds: &[P]| ds.iter().map(|o| self.hop_dt(&t, *o)).reduce(|a, b| [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])]).unwrap_or_default();
+            let cu_doi = bien(doi);
             let mut thay_font = false;
-            let mut rong_moi = 0.0;
-            if !chu.is_empty() {
-                let goc = (f.FPDFTextObj_GetFont)(ds[0]);
+            let mut lech = 0.0;
+            if !giua.trim().is_empty() {
+                let goc = (f.FPDFTextObj_GetFont)(doi[0]);
+                let kieu = self.kieu_dt(doi[0]);
                 let (mut co, mut m) = (0f32, MaTran::default());
-                (f.FPDFTextObj_GetFontSize)(ds[0], &mut co);
-                (f.FPDFPageObj_GetMatrix)(ds[0], &mut m);
+                (f.FPDFTextObj_GetFontSize)(doi[0], &mut co);
+                (f.FPDFPageObj_GetMatrix)(doi[0], &mut m);
                 let tao = |fo: P| -> Option<P> {
                     let o = (f.FPDFPageObj_CreateTextObj)(self.doc, fo, co);
                     if o.is_null() {
                         return None;
                     }
-                    (f.FPDFText_SetText)(o, rong16(chu).as_ptr());
+                    (f.FPDFText_SetText)(o, rong16(&giua).as_ptr());
                     (f.FPDFPageObj_SetMatrix)(o, &m);
-                    self.dat_mau(o, cu.kieu.mau);
-                    // Đặt đúng chỗ của dòng cũ để thứ tự đọc không đổi
-                    if (f.FPDFPage_InsertObjectAtIndex)(t.p, o, cu.dt[0] as usize) == 0 {
+                    self.dat_mau(o, kieu.mau);
+                    // Đặt đúng chỗ của chữ cũ để thứ tự đọc không đổi
+                    if (f.FPDFPage_InsertObjectAtIndex)(t.p, o, cu.dt[p] as usize) == 0 {
                         (f.FPDFPage_InsertObject)(t.p, o);
                     }
                     Some(o)
                 };
-                let moi = match self.font_goc_du(&t, goc, chu).then(|| tao(goc)).flatten() {
+                let moi = match self.font_goc_du(&t, goc, &giua).then(|| tao(goc)).flatten() {
                     Some(o) => o,
                     None => {
-                        if !Self::font_du_chu(chu) {
+                        if !Self::font_du_chu(&giua) {
                             bail!("Có ký tự mà font đi kèm không hỗ trợ");
                         }
                         thay_font = true;
                         tao(kem).ok_or_else(|| anyhow::anyhow!("Không tạo được chữ"))?
                     }
                 };
-                let h = self.hop_dt(&t, moi);
-                rong_moi = h[2] - h[0];
+                lech = self.hop_dt(&t, moi)[2] - cu_doi[2];
+            } else if let (Some(o), false) = (sau.first(), doi.is_empty()) {
+                lech = cu_doi[0] - self.hop_dt(&t, *o)[0];
             }
-            for o in ds {
-                (f.FPDFPage_RemoveObject)(t.p, o);
-                (f.FPDFPageObj_Destroy)(o);
+            // Phần đứng sau dịch theo
+            let (a, b) = (t.vao(0.0, 0.0), t.vao(lech, 0.0));
+            for o in sau {
+                (f.FPDFPageObj_Transform)(*o, 1.0, 0.0, 0.0, 1.0, (b.0 - a.0) as f64, (b.1 - a.1) as f64);
+            }
+            let rong_moi = if chu.is_empty() { 0.0 } else { cu.hop[2] - cu.hop[0] + if sau.is_empty() && !doi.is_empty() { cu_doi[2] - cu.hop[2] + lech } else { lech } };
+            for o in doi {
+                (f.FPDFPage_RemoveObject)(t.p, *o);
+                (f.FPDFPageObj_Destroy)(*o);
             }
             self.sinh_noi_dung(&t)?;
             Ok(KetQuaSua { thay_font, rong_cu: cu.hop[2] - cu.hop[0], rong_moi })
@@ -458,19 +533,26 @@ impl TaiLieu {
         cho
     }
 
-    /// Phủ một mảng màu lên vùng `hop` và xóa lớp chữ ẩn (chữ OCR) nằm trong đó.
+    /// Phủ một mảng màu lên vùng `hop` và xóa hẳn chữ nằm gọn trong đó, kể cả lớp chữ ẩn (chữ OCR).
+    /// Trả về true nếu còn chữ bị che một phần, vẫn tìm và chép ra được.
     /// Ảnh quét bên dưới vẫn còn trong file: đây là che, không phải xóa dữ liệu ảnh.
-    pub fn che_vung(&mut self, i: usize, hop: Hop, mau: [u8; 3]) -> Result<()> {
+    pub fn che_vung(&mut self, i: usize, hop: Hop, mau: [u8; 3]) -> Result<bool> {
         let _g = self.pdf.giu();
         let t = self.trang(i)?;
         let f = self.h();
+        let mut con = false;
         unsafe {
             for k in (0..(f.FPDFPage_CountObjects)(t.p)).rev() {
                 let o = (f.FPDFPage_GetObject)(t.p, k);
-                if (f.FPDFPageObj_GetType)(o) == 1 && (f.FPDFTextObj_GetTextRenderMode)(o) == 3 {
+                if (f.FPDFPageObj_GetType)(o) == 1 {
                     let h = self.hop_dt(&t, o);
-                    let (x, y) = ((h[0] + h[2]) / 2.0, (h[1] + h[3]) / 2.0);
-                    if x > hop[0] && x < hop[2] && y > hop[1] && y < hop[3] {
+                    let phan = |a: usize| (h[a + 2].min(hop[a + 2]) - h[a].max(hop[a])) / (h[a + 2] - h[a]).max(0.01);
+                    let (nx, ny) = (phan(0), phan(1));
+                    // Chữ ẩn chỉ cần tâm nằm trong vùng; chữ nhìn thấy phải được phủ gần hết
+                    let nguong = if (f.FPDFTextObj_GetTextRenderMode)(o) == 3 { 0.5 } else { 0.85 };
+                    if nx < nguong || ny < 0.5 {
+                        con |= nx > 0.0 && ny > 0.3;
+                    } else {
                         (f.FPDFPage_RemoveObject)(t.p, o);
                         (f.FPDFPageObj_Destroy)(o);
                     }
@@ -482,7 +564,8 @@ impl TaiLieu {
             (f.FPDFPath_SetDrawMode)(o, 2, 0);
             (f.FPDFPage_InsertObject)(t.p, o);
         }
-        self.sinh_noi_dung(&t)
+        self.sinh_noi_dung(&t)?;
+        Ok(con)
     }
 
     pub fn them_anh(&mut self, i: usize, anh: &RgbImage, hop: Hop) -> Result<()> {
@@ -556,3 +639,20 @@ impl TaiLieu {
     }
 }
 
+
+#[cfg(test)]
+mod kiem {
+    use super::phan_doi;
+
+    #[test]
+    fn chi_doi_phan_khac() {
+        let m = |ds: &[(&str, bool)]| ds.iter().map(|d| (d.0.to_string(), d.1)).collect::<Vec<_>>();
+        let d = m(&[("SAMPLE 1500", false), ("®", false), ("COMPLETED ", true), ("9001-25", false)]);
+        assert_eq!(phan_doi(&d, "SAMPLE 1500® COMPLETED 9001-26"), (3, 0, "9001-26".into()));
+        assert_eq!(phan_doi(&d, "SAMPLE 1500® FULLY 9001-25"), (2, 1, "FULLY ".into()));
+        assert_eq!(phan_doi(&d, "SAMPLE 1500 COMPLETED 9001-25"), (1, 2, "".into()));
+        assert_eq!(phan_doi(&d, "SAMPLE 1500® COMPLETED 9001-25 A"), (3, 0, "9001-25 A".into()));
+        assert_eq!(phan_doi(&d, "X SAMPLE 1500® COMPLETED 9001-25"), (0, 3, "X SAMPLE 1500".into()));
+        assert_eq!(phan_doi(&d, ""), (0, 0, "".into()));
+    }
+}

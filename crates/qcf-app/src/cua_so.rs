@@ -190,6 +190,7 @@ fn chon_luu(ten: &str, loc: &[(&str, &str)], duoi: &str) -> Option<PathBuf> {
     let t = w(ten);
     b[..t.len()].copy_from_slice(&t);
     let (f, d) = (bo_loc(loc), w(duoi));
+    let thu_muc = app().and_then(|a| a.l.nguon.first().and_then(|n| n.parent()).map(w));
     let mut o: OPENFILENAMEW = unsafe { std::mem::zeroed() };
     o.lStructSize = std::mem::size_of::<OPENFILENAMEW>() as u32;
     o.hwndOwner = app().map_or(null_mut(), |a| a.chinh);
@@ -197,6 +198,7 @@ fn chon_luu(ten: &str, loc: &[(&str, &str)], duoi: &str) -> Option<PathBuf> {
     o.lpstrFile = b.as_mut_ptr();
     o.nMaxFile = b.len() as u32;
     o.lpstrDefExt = d.as_ptr();
+    o.lpstrInitialDir = thu_muc.as_ref().map_or(null(), |t| t.as_ptr());
     o.Flags = OFN_OVERWRITEPROMPT | OFN_HIDEREADONLY | OFN_EXPLORER | OFN_NOCHANGEDIR | OFN_PATHMUSTEXIST;
     (unsafe { GetSaveFileNameW(&mut o) } != 0).then(|| chuoi(&b).into())
 }
@@ -511,7 +513,7 @@ impl App {
             CheDo::SuaDoan => "Bấm vào đoạn cần sửa. Ctrl+Enter để ghi, Esc để thôi",
             CheDo::ThemChu => "Bấm vào chỗ cần thêm chữ. Enter để ghi, Esc để thôi",
             CheDo::ThemAnh => "Kéo chuột chọn khung đặt ảnh. Esc để thôi",
-            CheDo::Che => "Kéo chuột chọn vùng cần che. Ảnh gốc vẫn còn bên dưới. Esc để thôi",
+            CheDo::Che => "Kéo chuột chọn vùng cần che. Chữ trong vùng bị xóa, ảnh quét bên dưới vẫn còn. Esc để thôi",
         };
         self.nhan(s);
     }
@@ -1459,11 +1461,15 @@ unsafe extern "system" fn tt_xem(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRE
                     a.l.che(i, hop)
                 } else {
                     let Some(p) = chon_mo(LOC_ANH, false).into_iter().next() else { return 0 };
-                    app().unwrap().l.them_anh(i, &p, hop)
+                    app().unwrap().l.them_anh(i, &p, hop).map(|_| false)
                 };
                 let a = app().unwrap();
                 match r {
-                    Ok(()) => a.sau_khi_sua(&[]),
+                    Ok(false) => a.sau_khi_sua(&[]),
+                    Ok(true) => {
+                        a.sau_khi_sua(&[]);
+                        a.nhan("Có dòng chữ chỉ bị che một phần, vẫn tìm và chép ra được. Dùng Sửa một dòng để xóa hẳn.");
+                    }
                     Err(e) => bao_loi(format!("{e:#}")),
                 }
             }

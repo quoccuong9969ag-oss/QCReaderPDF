@@ -18,6 +18,8 @@ pub struct TrangMo {
     pub kq: Option<KetQuaTrang>,
     /// `kq` là kết quả OCR; ngược lại là chữ có sẵn trong file.
     pub ocr: bool,
+    /// Đã dựng bảng cho trang có sẵn chữ.
+    co_bang: bool,
 }
 
 struct AnhTrang {
@@ -123,7 +125,7 @@ impl Loi {
             .map(|i| {
                 let (rong, cao) = t.co_trang(i)?;
                 self.ma_moi += 1;
-                Ok(TrangMo { ma: self.ma_moi, rong, cao, kq: None, ocr: false })
+                Ok(TrangMo { ma: self.ma_moi, rong, cao, kq: None, ocr: false, co_bang: false })
             })
             .collect()
     }
@@ -422,13 +424,23 @@ impl Loi {
         Ok(())
     }
 
+    fn nap_bang(&mut self, i: usize) -> Result<()> {
+        self.nap_chu(i)?;
+        let t = &mut self.trang[i];
+        if let (Some(k), false, false) = (&mut t.kq, t.ocr, t.co_bang) {
+            doc_trang::them_bang(self.tl.as_ref().unwrap(), i, k)?;
+            t.co_bang = true;
+        }
+        Ok(())
+    }
+
     /// Nội dung mọi trang, hoặc lỗi nếu còn trang quét chưa OCR.
     pub fn noi_dung(&mut self) -> Result<Vec<KetQuaTrang>> {
         if self.tl.is_none() {
             bail!("Chưa mở file nào");
         }
         for i in 0..self.trang.len() {
-            self.nap_chu(i)?;
+            self.nap_bang(i)?;
         }
         let thieu: Vec<String> = self.trang.iter().enumerate().filter(|t| t.1.kq.is_none()).map(|t| (t.0 + 1).to_string()).collect();
         if !thieu.is_empty() {
@@ -442,7 +454,7 @@ impl Loi {
     }
 
     pub fn chu_trang(&mut self, i: usize) -> Result<String> {
-        self.nap_chu(i)?;
+        self.nap_bang(i)?;
         let k = self.trang[i].kq.as_ref().context("Trang này là bản quét chưa đọc chữ. Hãy bấm OCR trước.")?;
         Ok(qcf_export::thanh_txt(&[bo_cuc(k)]))
     }
@@ -686,7 +698,7 @@ impl Loi {
                 // Vị trí chữ không còn đúng sau khi xoay: trang quét phải OCR lại
                 let (rong, cao) = s.tl.as_ref().unwrap().co_trang(i)?;
                 s.ma_moi += 1;
-                s.trang[i] = TrangMo { ma: s.ma_moi, rong, cao, kq: None, ocr: false };
+                s.trang[i] = TrangMo { ma: s.ma_moi, rong, cao, kq: None, ocr: false, co_bang: false };
             }
             s.soat = None;
             s.chan_cuon();
@@ -721,6 +733,7 @@ impl Loi {
         self.kho.retain(|k| k.ma != self.trang[i].ma);
         if !self.trang[i].ocr {
             self.trang[i].kq = None;
+            self.trang[i].co_bang = false;
         }
     }
 
@@ -769,6 +782,7 @@ impl Loi {
                 if d.chu().split_whitespace().eq(chu.split_whitespace()) {
                     return Ok(None);
                 }
+                let truoc = self.tl.as_ref().unwrap().ve_trang(i, 72.0)?;
                 let r = self.lam(|s| {
                     let r = if ca_doan && !chu.trim().is_empty() {
                         s.tl_mut()?.sua_doan(i, &d, chu)?
@@ -792,6 +806,14 @@ impl Loi {
                     Ok(r)
                 })?;
                 let mut n = vec![];
+                // PDFium ghi lại cả trang: kiểm phần ngoài chỗ sửa có bị đổi hình không
+                let sau = self.tl.as_ref().unwrap().ve_trang(i, 72.0)?;
+                let h = noi_hop(d.hop(), 6.0);
+                let hop = [h[0], h[1], h[0] + (h[2] - h[0]).max(r.rong_moi + 12.0), h[3] + if ca_doan { 1e4 } else { 0.0 }];
+                let khac = truoc.enumerate_pixels().zip(sau.pixels()).filter(|((x, y, a), b)| !trong(hop, *x as f32, *y as f32) && a.0.iter().zip(b.0).any(|(a, b)| a.abs_diff(b) > 90)).count();
+                if khac > 40 {
+                    n.push("Có chỗ khác trên trang đổi theo, hãy kiểm tra lại; Ctrl+Z để hoàn tác.");
+                }
                 if r.thay_font {
                     n.push("Font gốc thiếu chữ, đã dùng font gần giống.");
                 }
@@ -893,16 +915,17 @@ impl Loi {
         Ok(m[m.len() * 3 / 4])
     }
 
-    pub fn che(&mut self, i: usize, h: Hop) -> Result<()> {
+    /// Trả về true nếu còn chữ chỉ bị che một phần.
+    pub fn che(&mut self, i: usize, h: Hop) -> Result<bool> {
         let nen = self.mau_nen(i, h)?;
         self.lam(|s| {
-            s.tl_mut()?.che_vung(i, h, nen)?;
+            let con = s.tl_mut()?.che_vung(i, h, nen)?;
             if let Some(k) = s.trang[i].kq.as_mut() {
                 k.tu.retain(|w| !trong(h, (w.hop[0] + w.hop[2]) / 2.0, (w.hop[1] + w.hop[3]) / 2.0));
             }
             s.soat = None;
             s.doi_trang(i);
-            Ok(())
+            Ok(con)
         })
     }
 

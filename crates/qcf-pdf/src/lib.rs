@@ -111,6 +111,7 @@ impl Drop for TaiLieu {
 pub(crate) struct Trang<'a> {
     pub h: &'a Ham,
     pub p: P,
+    pub i: usize,
     pub rong: f32,
     pub cao: f32,
 }
@@ -165,7 +166,7 @@ impl TaiLieu {
         if p.is_null() {
             bail!("Không mở được trang {}", i + 1);
         }
-        Ok(unsafe { Trang { h, p, rong: (h.FPDF_GetPageWidthF)(p), cao: (h.FPDF_GetPageHeightF)(p) } })
+        Ok(unsafe { Trang { h, p, i, rong: (h.FPDF_GetPageWidthF)(p), cao: (h.FPDF_GetPageHeightF)(p) } })
     }
 
     pub fn so_trang(&self) -> usize {
@@ -449,10 +450,87 @@ impl TaiLieu {
     }
 
     pub(crate) fn sinh_noi_dung(&self, t: &Trang) -> Result<()> {
-        if unsafe { (self.h().FPDFPage_GenerateContent)(t.p) } == 0 {
-            bail!("PDFium không ghi được nội dung trang");
+        let ghi = || {
+            if unsafe { (self.h().FPDFPage_GenerateContent)(t.p) } == 0 {
+                bail!("PDFium không ghi được nội dung trang");
+            }
+            Ok(())
+        };
+        ghi()?;
+        if unsafe { self.giu_gian_chu(t)? } {
+            ghi()?;
         }
         Ok(())
+    }
+
+    /// PDFium ghi lại cả luồng nội dung mà bỏ khoảng giãn chữ (Tc, Tw), làm các dòng không sửa bị co lại.
+    /// So với bản vừa ghi; đối tượng nào đổi bề ngang thì tách thành từng chữ đặt đúng chỗ cũ.
+    unsafe fn giu_gian_chu(&self, t: &Trang) -> Result<bool> {
+        let f = self.h();
+        let moi = self.trang(t.i)?;
+        let n = (f.FPDFPage_CountObjects)(t.p);
+        if (f.FPDFPage_CountObjects)(moi.p) != n {
+            return Ok(false);
+        }
+        let hop = |o: P| {
+            let (mut l, mut b, mut r, mut u) = (0f32, 0f32, 0f32, 0f32);
+            (f.FPDFPageObj_GetBounds)(o, &mut l, &mut b, &mut r, &mut u);
+            [l, b, r, u]
+        };
+        let lech: Vec<(c_int, P)> = (0..n)
+            .map(|k| (k, (f.FPDFPage_GetObject)(t.p, k)))
+            .filter(|&(k, o)| {
+                let m = (f.FPDFPage_GetObject)(moi.p, k);
+                (f.FPDFPageObj_GetType)(o) == 1 && (f.FPDFPageObj_GetType)(m) == 1 && hop(o).iter().zip(hop(m)).any(|(a, b)| (a - b).abs() > 0.4)
+            })
+            .collect();
+        if lech.is_empty() {
+            return Ok(false);
+        }
+        // Chữ và gốc tọa độ từng chữ, lấy trước khi thay đổi trang
+        let tp = (f.FPDFText_LoadPage)(t.p);
+        let mut chu: HashMap<usize, Vec<(u32, f64, f64)>> = HashMap::new();
+        for k in 0..(f.FPDFText_CountChars)(tp) {
+            let (mut x, mut y) = (0f64, 0f64);
+            if (f.FPDFText_IsGenerated)(tp, k) == 1 || (f.FPDFText_GetCharOrigin)(tp, k, &mut x, &mut y) == 0 {
+                continue;
+            }
+            chu.entry((f.FPDFText_GetTextObject)(tp, k) as usize).or_default().push(((f.FPDFText_GetUnicode)(tp, k), x, y));
+        }
+        (f.FPDFText_ClosePage)(tp);
+        let mut doi = false;
+        for (k, o) in lech.into_iter().rev() {
+            let Some(ds) = chu.get(&(o as usize)) else { continue };
+            let fo = (f.FPDFTextObj_GetFont)(o);
+            let (mut co, mut m, mut r, mut g, mut b, mut a) = (0f32, MaTran::default(), 0, 0, 0, 0);
+            (f.FPDFTextObj_GetFontSize)(o, &mut co);
+            (f.FPDFPageObj_GetMatrix)(o, &mut m);
+            (f.FPDFPageObj_GetFillColor)(o, &mut r, &mut g, &mut b, &mut a);
+            let che_do = (f.FPDFTextObj_GetTextRenderMode)(o);
+            let mut tao: Vec<P> = vec![];
+            for &(u, x, y) in ds.iter().filter(|d| d.0 != 32) {
+                let c = (f.FPDFPageObj_CreateTextObj)(self.doc, fo, co);
+                (f.FPDFText_SetText)(c, rong16(&char::from_u32(u).unwrap_or(' ').to_string()).as_ptr());
+                (f.FPDFPageObj_SetMatrix)(c, &MaTran { e: x as f32, f: y as f32, ..m });
+                (f.FPDFPageObj_SetFillColor)(c, r, g, b, a);
+                (f.FPDFTextObj_SetTextRenderMode)(c, che_do);
+                tao.push(c);
+            }
+            // Các chữ ghép lại phải phủ đúng chỗ cũ; font không viết lại được thì giữ nguyên
+            let cu = hop(o);
+            let ph = tao.iter().map(|c| hop(*c)).filter(|h| h[2] > h[0]).fold([f32::MAX, f32::MAX, f32::MIN, f32::MIN], |a, b| [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])]);
+            if (ph[0] - cu[0]).abs() > 1.0 || (ph[1] - cu[1]).abs() > 1.0 || (ph[3] - cu[3]).abs() > 1.0 {
+                tao.iter().for_each(|c| (f.FPDFPageObj_Destroy)(*c));
+                continue;
+            }
+            (f.FPDFPage_RemoveObject)(t.p, o);
+            (f.FPDFPageObj_Destroy)(o);
+            for (j, c) in tao.into_iter().enumerate() {
+                (f.FPDFPage_InsertObjectAtIndex)(t.p, c, k as usize + j);
+            }
+            doi = true;
+        }
+        Ok(doi)
     }
 }
 

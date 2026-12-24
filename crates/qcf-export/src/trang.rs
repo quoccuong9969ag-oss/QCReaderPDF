@@ -10,12 +10,21 @@ pub fn can_ocr(t: &TaiLieu, i: usize) -> Result<bool> {
     Ok(t.lop_chu(i)? != LopChu::Tot)
 }
 
-/// Lấy chữ trực tiếp từ PDF, kèm bảng dựng từ đường kẻ.
+/// Lấy chữ trực tiếp từ PDF, chưa có bảng.
 pub fn lay_chu(t: &TaiLieu, i: usize, td: &chu::TuDien) -> Result<KetQuaTrang> {
     let mut k = KetQuaTrang::default();
     for (dong, d) in t.dong_tu(i)?.into_iter().enumerate() {
         k.tu.extend(d.into_iter().map(|w| Tu { c: w.c, hop: w.hop, dong, ..Default::default() }));
     }
+    for w in &mut k.tu {
+        w.so_lieu = chu::la_so_lieu(&w.c);
+        w.goi_y = td.goi_y(&w.c).map(String::from);
+    }
+    Ok(k)
+}
+
+/// Dựng bảng từ đường kẻ trên trang và gắn chữ vào ô. Phải vẽ và phân tích ảnh trang nên chỉ gọi khi xuất.
+pub fn them_bang(t: &TaiLieu, i: usize, k: &mut KetQuaTrang) -> Result<()> {
     const D: f32 = 150.0;
     let s = qcf_image::lam_sach(&t.ve_trang(i, D)?, D);
     // PDF tạo từ máy tính không nghiêng; góc đo được khác 0 chỉ là do nội dung trang
@@ -26,11 +35,7 @@ pub fn lay_chu(t: &TaiLieu, i: usize, td: &chu::TuDien) -> Result<KetQuaTrang> {
         k.bang = b.bang;
         k.gan_o();
     }
-    for w in &mut k.tu {
-        w.so_lieu = chu::la_so_lieu(&w.c);
-        w.goi_y = td.goi_y(&w.c).map(String::from);
-    }
-    Ok(k)
+    Ok(())
 }
 
 pub fn ocr(may: &mut MayDoc, anh: &image::RgbImage) -> Result<KetQuaTrang> {

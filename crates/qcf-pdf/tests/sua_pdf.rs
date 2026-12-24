@@ -120,6 +120,17 @@ fn xoa_dong_va_che_vung() {
 }
 
 #[test]
+fn che_chu_nhin_thay() {
+    let mut t = mau(1);
+    let d = t.dong_sua(0).unwrap();
+    let h = d[0].hop;
+    assert!(t.che_vung(0, [h[0], h[1], (h[0] + h[2]) / 2.0, h[3]], [255, 255, 255]).unwrap(), "che nửa dòng phải báo còn chữ");
+    assert!(!t.che_vung(0, [h[0] - 1.0, h[1] - 1.0, h[2] + 1.0, h[3] + 1.0], [255, 255, 255]).unwrap());
+    let t = mo_lai(&t);
+    assert!(!chu(&t, 0).contains(&d[0].chu));
+}
+
+#[test]
 fn them_anh_dung_cho() {
     let mut t = mau(1);
     t.them_anh(0, &RgbImage::from_pixel(10, 10, Rgb([0, 0, 255])), [100.0, 300.0, 200.0, 350.0]).unwrap();
@@ -174,4 +185,25 @@ fn thieu_cho_thi_bao_va_khong_doi_gi() {
     let loi = t.sua_doan(0, &d[0], &"dài thêm nhiều chữ nữa ".repeat(20)).unwrap_err().to_string();
     assert!(loi.contains("Thiếu chỗ"), "{loi}");
     assert_eq!(chu(&mo_lai(&t), 0), truoc);
+}
+
+/// PDF thật do phần mềm khác tạo. Đặt QCF_PDF là đường dẫn file có sẵn chữ; sửa một dòng rồi so phần còn lại.
+#[test]
+fn sua_mot_dong_khong_doi_cho_khac() {
+    let Some(p) = std::env::var_os("QCF_PDF") else { return };
+    let mut t = pdf().mo_tep(&PathBuf::from(p)).unwrap();
+    let truoc = t.ve_trang(0, 100.0).unwrap();
+    let ds = t.dong_sua(0).unwrap();
+    let d = &ds[ds.len() / 3];
+    let moi = format!("{}x", d.chu);
+    t.sua_dong(0, d, &moi).unwrap();
+    let t = mo_lai(&t);
+    let sau = t.ve_trang(0, 100.0).unwrap();
+    let h = d.hop.map(|v| v * 100.0 / 72.0);
+    let khac = truoc.enumerate_pixels().zip(sau.pixels()).filter(|((x, y, a), b)| !(*y as f32 > h[1] - 4.0 && (*y as f32) < h[3] + 4.0 && *x as f32 > h[0] - 4.0) && a.0.iter().zip(b.0).any(|(a, b)| a.abs_diff(b) > 90)).count();
+    if let Some(g) = std::env::var_os("QCF_GHI") {
+        sau.save(PathBuf::from(g).join("that.png")).unwrap();
+    }
+    assert!(khac < 60, "{khac} điểm ảnh đổi ngoài chỗ sửa");
+    assert!(t.dong_sua(0).unwrap().iter().any(|x| x.chu == moi), "{moi}");
 }

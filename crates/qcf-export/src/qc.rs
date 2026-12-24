@@ -624,6 +624,8 @@ pub fn so_ket_qua(gh: &str, kq: &str) -> KetLuan {
 
 pub fn kiem_gioi_han(trang: &[KetQuaTrang]) -> Vec<DongKiem> {
     let mut ra = vec![];
+    // Cột của bảng gần nhất có tiêu đề: (độ rộng các cột, cột chỉ tiêu, giới hạn, giới hạn trên, kết quả)
+    let mut truoc: Option<(Vec<f32>, usize, usize, Option<usize>, usize)> = None;
     for (tr, k) in trang.iter().enumerate() {
         for b in bo_cuc(k) {
             let Khoi::Bang(b) = b else { continue };
@@ -635,16 +637,25 @@ pub fn kiem_gioi_han(trang: &[KetQuaTrang]) -> Vec<DongKiem> {
             });
             // Hàng tiêu đề có thể không nằm ở đầu bảng
             // Giới hạn nằm trong một cột, hoặc tách hai cột Minimum và Maximum
-            let Some((h0, cg, ct, ck)) = (0..b.hang).find_map(|h| {
+            let tieu_de = (0..b.hang).find_map(|h| {
                 let k = tim(h, &["result", "kết quả"])?;
                 if let Some(g) = tim(h, &["specification", "tiêu chuẩn", "acceptance criteria", "limit", "giới hạn", "yêu cầu", "standard"]).filter(|g| *g != k) {
                     return Some((h, g, None, k));
                 }
                 let (a, b) = (tim(h, &["minimum", "tối thiểu"])?, tim(h, &["maximum", "tối đa"])?);
                 (a != b && a != k && b != k).then_some((h, a, Some(b), k))
-            }) else { continue };
-            let cc = tim(h0, &["test", "chỉ tiêu", "parameter", "item", "phép thử", "characteristic"]).filter(|c| *c != cg && *c != ck).unwrap_or(0);
-            for h in h0 + 1..b.hang {
+            });
+            let (dau, cc, cg, ct, ck) = match (tieu_de, &truoc) {
+                (Some((h0, cg, ct, ck)), _) => {
+                    let cc = tim(h0, &["test", "chỉ tiêu", "parameter", "item", "phép thử", "characteristic"]).filter(|c| *c != cg && *c != ck).unwrap_or(0);
+                    truoc = Some((b.rong.clone(), cc, cg, ct, ck));
+                    (h0 + 1, cc, cg, ct, ck)
+                }
+                // Bảng sang trang không lặp lại tiêu đề: cùng số cột và cùng độ rộng cột
+                (None, Some((r, cc, cg, ct, ck))) if b.co_ke && r.len() == b.rong.len() && r.iter().zip(&b.rong).all(|(a, b)| (a - b).abs() < 6.0 + a * 0.05) => (0, *cc, *cg, *ct, *ck),
+                _ => continue,
+            };
+            for h in dau..b.hang {
                 let (mut g, q) = (chu(h, cg), chu(h, ck));
                 if let Some(ct) = ct {
                     let tr = chu(h, ct);
@@ -747,5 +758,29 @@ mod kiem {
         assert_eq!(t.truong[2].goc, "08-JUL-2026");
         assert!(t.truong.iter().all(|t| !t.xac_nhan));
         assert_eq!(trich_lo(&[trang(&[("Không có gì ở đây", 50.0, 50.0)])]), ThongTinLo::default());
+    }
+
+    #[test]
+    fn bang_sang_trang_dung_cot_cu() {
+        let t = |hang: &[[&str; 3]], rong: f32| {
+            let mut k = KetQuaTrang::default();
+            let mut o = vec![];
+            for (h, r) in hang.iter().enumerate() {
+                for (c, s) in r.iter().enumerate() {
+                    let (x, y) = (50.0 + c as f32 * rong, 100.0 + h as f32 * 30.0);
+                    o.push(qcf_image::OBang { h0: h, h1: h + 1, c0: c, c1: c + 1, hop: [x, y, x + rong, y + 30.0] });
+                    k.tu.push(qcf_ocr::Tu { c: s.to_string(), hop: [x + 5.0, y + 8.0, x + 60.0, y + 20.0], dong: h * 3 + c, ..Default::default() });
+                }
+            }
+            k.bang = vec![qcf_image::Bang { hang: hang.len(), cot: 3, hop: [50.0, 100.0, 50.0 + rong * 3.0, 100.0 + hang.len() as f32 * 30.0], o }];
+            k.gan_o();
+            k
+        };
+        let dau = t(&[["Test", "Specification", "Result"], ["pH", "4.5-7.0", "6.0"]], 100.0);
+        let nguon = [dau.clone(), t(&[["Water", "NMT 5.0", "6.1"]], 100.0)];
+        let v: Vec<_> = kiem_gioi_han(&nguon).into_iter().map(|d| (d.trang, d.chi_tieu, d.ket_luan)).collect();
+        assert_eq!(v, [(0, "pH".into(), KetLuan::Dat), (1, "Water".into(), KetLuan::Ngoai)]);
+        // Bảng khác cỡ cột thì không được gán bừa
+        assert_eq!(kiem_gioi_han(&[dau, t(&[["Water", "NMT 5.0", "6.1"]], 150.0)]).len(), 1);
     }
 }

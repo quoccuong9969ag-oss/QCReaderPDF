@@ -331,8 +331,8 @@ mod kiem {
     fn dung_het_thi_khong_loi() {
         let c: Chuan = serde_json::from_str(include_str!("../tests/ca_loi/chuan.json")).unwrap();
         let tu = c.dong.iter().flat_map(|d| &d.tu);
-        let tu = tu.map(|w| qcf_ocr::Tu { c: w.c.clone(), dong: 0, doc: None, hop: [w.x - w.r / 2.0, w.y - w.h / 2.0, w.x + w.r / 2.0, w.y + w.h / 2.0], nghi: false });
-        let d = cham(&c, &KetQuaTrang { tu: tu.collect(), canh_bao: vec![] });
+        let tu = tu.map(|w| qcf_ocr::Tu { c: w.c.clone(), dong: 0, doc: None, hop: [w.x - w.r / 2.0, w.y - w.h / 2.0, w.x + w.r / 2.0, w.y + w.h / 2.0], nghi: false, so_lieu: false, goi_y: None, o: None });
+        let d = cham(&c, &KetQuaTrang { tu: tu.collect(), canh_bao: vec![], bang: vec![], goc: 0.0 });
         assert_eq!((d.loi, d.tu_sai, d.o_sot), (0, 0, 0));
     }
 
