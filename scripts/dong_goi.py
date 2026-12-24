@@ -1,10 +1,10 @@
-"""Gom bản portable vào dong_goi/QCFineReaderPDF. Chạy sau khi build:
+"""Gom bản portable vào dong_goi/QCReaderPDF. Chạy sau khi build:
 cargo build --release --target x86_64-pc-windows-gnu -p qcf-app -p qcf-cli
 """
 import hashlib, pathlib, re, shutil, subprocess, sys, zipfile
 
 G = pathlib.Path(__file__).resolve().parent.parent
-RA = G / "dong_goi" / "QCFineReaderPDF"
+RA = G / "dong_goi" / "QCReaderPDF"
 BIN = G / "target" / "x86_64-pc-windows-gnu" / "release"
 TES = G / "cong_cu" / "tesseract"
 
@@ -22,7 +22,7 @@ def chep(a, b):
 def main():
     if RA.exists():
         shutil.rmtree(RA)
-    chep(BIN / "QCFineReaderPDF.exe", RA / "QCFineReaderPDF.exe")
+    chep(BIN / "QCReaderPDF.exe", RA / "QCReaderPDF.exe")
     chep(G / "cong_cu/pdfium/bin/pdfium.dll", RA / "pdfium.dll")
     chep(next((G / "cong_cu/onnxruntime").rglob("onnxruntime.dll")), RA / "onnxruntime.dll")
     for t in ["vie.traineddata", "vietocr_giai_ma.onnx", "vietocr_ma_hoa.onnx", "vietocr_ky_tu.json", "dau_thanh.onnx"]:
@@ -44,12 +44,12 @@ def main():
     shutil.copytree(C / "pdfium/licenses", RA / "giay_phep/pdfium_thu_vien_kem")
     chep(G / "tai_nguyen/font/GIAY_PHEP.txt", RA / "giay_phep/font_Liberation.txt")
     chep(G / "tai_nguyen/HUONG_DAN.txt", RA / "HUONG_DAN.txt")
-    for e in ["QCFineReaderPDF.exe"]:
+    for e in ["QCReaderPDF.exe"]:
         la = [d for d in phu_thuoc(RA / e) if d.lower().startswith(("libgcc", "libstdc", "libwinpthread"))]
         if la:
             sys.exit(f"{e} còn phụ thuộc {la}")
     phien = re.search(r'^version = "(.+?)"', (G / "Cargo.toml").read_text(encoding="utf8"), re.M)[1]
-    z = G / "dong_goi" / f"QCFineReaderPDF_v{phien}_portable.zip"
+    z = G / "dong_goi" / f"QCReaderPDF_v{phien}_portable.zip"
     with zipfile.ZipFile(z, "w", zipfile.ZIP_DEFLATED, compresslevel=6) as f:
         for p in sorted(RA.rglob("*")):
             if p.is_file():

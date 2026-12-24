@@ -57,6 +57,7 @@ ham! {
     FPDFPage_SetRotation(P, c_int);
     FPDFPage_GenerateContent(P) -> c_int;
     FPDFPage_CountObjects(P) -> c_int;
+    FPDF_GetPageSizeByIndexF(P, c_int, *mut [f32; 2]) -> c_int;
     FPDFPage_GetObject(P, c_int) -> P;
     FPDFImageObj_GetImagePixelSize(P, *mut c_uint, *mut c_uint) -> c_int;
     FPDFText_GetTextObject(P, c_int) -> P;

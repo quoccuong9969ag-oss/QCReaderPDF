@@ -1,4 +1,4 @@
-# QCFineReaderPDF
+# QCReaderPDF
 Người viết: Trương Quốc Cường (ghi trong Cargo.toml và mục Giới thiệu của app).
 App Windows 10 LTSC 21H2 64-bit, Rust + Win32, portable, chạy hoàn toàn offline.
 Máy đích: Intel i3-7020U, RAM 8 GB, không có GPU rời. OCR chạy bằng CPU.
@@ -37,7 +37,7 @@ Người dùng không biết lập trình: báo cáo bằng tiếng Việt, ng�
 
 ## Bản cuối v1.0.0
 1. Chạy lại mọi cổng tự kiểm. Còn mục bắt buộc chưa đạt thì chưa phát hành.
-2. Dùng `gh` tạo repo private QCFineReaderPDF, push toàn bộ commit và tag.
+2. Dùng `gh` tạo repo private QCReaderPDF, push toàn bộ commit và tag.
    Không force-push, không viết lại lịch sử.
 3. Tạo Release v1.0.0 kèm file .zip portable và mã SHA-256.
 4. Tải bản .zip từ Release về thư mục tạm, giải nén, chạy smoke test.

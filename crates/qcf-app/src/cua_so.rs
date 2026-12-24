@@ -155,7 +155,7 @@ fn phim_giu(k: u16) -> bool {
 
 fn hop_bao(s: &str, kieu: u32) -> i32 {
     let h = app().map_or(null_mut(), |a| a.chinh);
-    unsafe { MessageBoxW(h, w(s).as_ptr(), w("QCFineReaderPDF").as_ptr(), kieu) }
+    unsafe { MessageBoxW(h, w(s).as_ptr(), w("QCReaderPDF").as_ptr(), kieu) }
 }
 fn bao_loi(e: impl std::fmt::Display) {
     hop_bao(&e.to_string(), MB_OK | MB_ICONWARNING);
@@ -209,21 +209,6 @@ const LOC_ANH: &[(&str, &str)] = &[("Ảnh", "*.png;*.jpg;*.jpeg;*.tif;*.tiff;*.
 
 // ---- Dựng cửa sổ ----
 
-/// Từ điển riêng nằm trong hồ sơ của người dùng, vì thư mục app có thể chỉ đọc (Program Files).
-/// Bản cũ để cạnh file .exe thì chép sang một lần.
-fn noi_tu_dien(canh: &Path) -> PathBuf {
-    let cu = canh.join("tu_dien.txt");
-    let Some(goc) = std::env::var_os("APPDATA").map(|p| PathBuf::from(p).join("QCFineReaderPDF")) else { return cu };
-    let moi = goc.join("tu_dien.txt");
-    if std::fs::create_dir_all(&goc).is_err() {
-        return cu;
-    }
-    if !moi.exists() && cu.exists() && std::fs::copy(&cu, &moi).is_err() {
-        return cu;
-    }
-    moi
-}
-
 pub fn chay() {
     unsafe {
         SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
@@ -249,14 +234,14 @@ pub fn chay() {
             }
         };
         let canh = std::env::current_exe().ok().and_then(|p| p.parent().map(Path::to_path_buf)).unwrap_or_default();
-        let chinh = CreateWindowExW(WS_EX_ACCEPTFILES, w("QCFChinh").as_ptr(), w("QCFineReaderPDF").as_ptr(), WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN, CW_USEDEFAULT, CW_USEDEFAULT, 1180, 800, null_mut(), null_mut(), instance(), null());
+        let chinh = CreateWindowExW(WS_EX_ACCEPTFILES, w("QCFChinh").as_ptr(), w("QCReaderPDF").as_ptr(), WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN, CW_USEDEFAULT, CW_USEDEFAULT, 1180, 800, null_mut(), null_mut(), instance(), null());
         let dpi = GetDpiForWindow(chinh).max(96) as i32;
         let bao = chinh as usize;
         let ocr = DocNen::moi(pdf.clone(), cc, move || {
             PostMessageW(bao as HWND, TIN_OCR, 0, 0);
         });
         let a = Box::new(App {
-            l: Loi::moi(pdf, noi_tu_dien(&canh)), ocr, chinh, xem: null_mut(), khung: null_mut(), ds: null_mut(), tim: null_mut(), trang_thai: null_mut(), nut: vec![], sua: null_mut(),
+            l: Loi::moi(pdf, crate::loi::noi_tu_dien(std::env::var_os("APPDATA").map(PathBuf::from), &canh)), ocr, chinh, xem: null_mut(), khung: null_mut(), ds: null_mut(), tim: null_mut(), trang_thai: null_mut(), nut: vec![], sua: null_mut(),
             soat: vec![], lo: vec![], kiem: null_mut(), kiem_nhan: null_mut(), font: null_mut(), dpi, kieu_khung: Khung::An, hien_cot: false, lo_tt: None, da_luu: None, keo: None, anh_nho: vec![],
             loi_nhan: "Bấm Mở hoặc kéo file PDF vào cửa sổ".into(),
         });
@@ -436,14 +421,14 @@ impl App {
     /// Đồng bộ tiêu đề, trạng thái, thanh cuộn và nút với tài liệu.
     fn cap_nhat(&mut self) {
         let co = self.l.tl.is_some();
-        let ten = if co { format!("{}{} - QCFineReaderPDF", if self.l.da_doi { "*" } else { "" }, self.l.ten()) } else { "QCFineReaderPDF".into() };
+        let ten = if co { format!("{}{} - QCReaderPDF", if self.l.da_doi { "*" } else { "" }, self.l.ten()) } else { "QCReaderPDF".into() };
         dat_chu(self.chinh, &ten);
         for h in &self.nut[1..5] {
             unsafe { EnableWindow(*h, co as i32) };
         }
         unsafe { EnableWindow(self.nut[5], (co || self.ocr.ban) as i32) };
         dat_chu(self.nut[5], if self.ocr.ban { "Hủy" } else { "&OCR" });
-        let n = self.l.ds_soat().len();
+        let n = self.l.so_soat();
         let s = if n > 0 { format!("Cần soát: {n}") } else if self.l.trang.iter().any(|t| t.ocr) { "Đã soát hết".into() } else { "Chưa có trang nào được OCR".into() };
         if doc_chu(self.soat[0]) != s {
             dat_chu(self.soat[0], &s);
@@ -456,7 +441,7 @@ impl App {
 
     fn trang_thai(&self) {
         let s = if self.l.tl.is_some() {
-            let n = self.l.ds_soat().len();
+            let n = self.l.so_soat();
             let soat = if n > 0 { format!("   |   Cần soát: {n}") } else { String::new() };
             format!("Trang {}/{}   |   {:.0}%{soat}   |   {}", self.l.trang_dang_xem() + 1, self.l.trang.len(), self.l.zoom * 7200.0 / self.dpi as f32, self.loi_nhan)
         } else {
@@ -730,7 +715,7 @@ fn mo_tep(p: &Path) {
             a.l.toi_trang(0);
             a.nap_cot(&[]);
             let can = a.l.ds_can_ocr().len();
-            let soat = a.l.ds_soat().len();
+            let soat = a.l.so_soat();
             a.nhan(&if can > 0 {
                 format!("{can} trang là bản quét. Bấm OCR để đọc chữ")
             } else if soat > 0 {
@@ -762,7 +747,7 @@ fn luu() {
     let goi_y = a.da_luu.clone().map(|p| p.to_string_lossy().to_string()).unwrap_or_else(|| format!("{}_moi.pdf", a.l.ten()));
     let Some(p) = chon_luu(&goi_y, LOC_PDF, "pdf") else { return };
     let Some(a) = app() else { return };
-    let con = a.l.ds_soat().len();
+    let con = a.l.so_soat();
     match a.l.luu(&p) {
         Ok(()) => {
             a.nhan(&if con > 0 { format!("Đã lưu {}. Còn {con} chỗ chưa soát", p.display()) } else { format!("Đã lưu {}", p.display()) });
@@ -779,7 +764,7 @@ fn xuat(id: usize) {
         Ok(b) => b,
         Err(e) => return bao_loi(e),
     };
-    let con = a.l.ds_soat().len();
+    let con = a.l.so_soat();
     if con > 0 && hop_bao(&format!("Còn {con} chỗ chưa soát. File xuất ra có thể sai ở các chỗ này{}.\n\nVẫn xuất?", if id == X_TXT { "" } else { " (từ nghi sai được tô vàng)" }), MB_YESNO | MB_ICONWARNING) != IDYES {
         return;
     }
@@ -918,7 +903,7 @@ fn lenh(id: usize) {
         }
         GIOI_THIEU => {
             hop_bao(
-                &format!("QCFineReaderPDF {}\nNgười viết: Trương Quốc Cường\n\nApp chạy hoàn toàn trên máy, không gửi dữ liệu ra mạng.\nHai bộ đọc chữ vẫn có thể cùng đọc sai một chỗ: hãy đối chiếu số liệu với bản gốc.\n\nDùng PDFium, Tesseract, VietOCR, ONNX Runtime và font Liberation. Giấy phép nằm trong thư mục giay_phep.", env!("CARGO_PKG_VERSION")),
+                &format!("QCReaderPDF {}\nNgười viết: Trương Quốc Cường\n\nApp chạy hoàn toàn trên máy, không gửi dữ liệu ra mạng.\nHai bộ đọc chữ vẫn có thể cùng đọc sai một chỗ: hãy đối chiếu số liệu với bản gốc.\n\nDùng PDFium, Tesseract, VietOCR, ONNX Runtime và font Liberation. Giấy phép nằm trong thư mục giay_phep.", env!("CARGO_PKG_VERSION")),
                 MB_OK | MB_ICONINFORMATION,
             );
         }

@@ -1,8 +1,46 @@
-# Nhật ký QCFineReaderPDF
+# Nhật ký QCReaderPDF (trước 1.2.0 tên là QCFineReaderPDF)
 
 > Từ 24/12/2026 dự án làm trên cloud theo lệnh của Cường: "chuyển toàn bộ dự án lên cloud và tiếp tục hoàn thành,
 > chỉ cài đặt trên máy bản final". Không còn điểm dừng giữa các giai đoạn.
 > Bản lưu bền: `/mnt/project-files/qcfinereader/` (sao_luu, goi_goc, mau).
+
+## v1.2.0: tối ưu tốc độ, đổi tên (25/12/2026)
+
+Cường viết: "Review code lại 1 lần nữa, tối ưu code nhẹ và nhanh nhất có thể, có thể đề xuất những thành phần gây chậm", rồi "đổi tên dự án và app thành QCReaderPDF".
+
+Thời gian của v1.1.1 trên thông báo 2 trang, 4 luồng: khoảng 90% là VietOCR, phần mã hóa ảnh và giải mã chữ gần bằng nhau.
+
+| Thông báo 2 trang | v1.1.1 | v1.2.0 |
+| --- | --- | --- |
+| 4 luồng | 30,2 đến 34,3 giây, 551 MB | 20,8 đến 22,6 giây, 428 MB |
+| Giả lập 2 nhân | 43,0 đến 44,8 giây, 548 MB | 30,8 đến 34,8 giây, 429 MB |
+| Lọc ảnh, một ảnh 200 dpi | 1,5 giây | 0,66 giây |
+
+Đã làm:
+
+- VietOCR: mã hóa và giải mã chạy song song trên hai luồng; giải mã theo nhóm 8, dòng nào xong thì bỏ khỏi nhóm. Đồ thị giải mã dựng lại bằng `scripts/gon_giai_ma.py`, cùng trọng số, lệch tối đa 2,6e-5.
+- Lượt đọc thứ ba dừng khi các lượt còn lại không thể đổi kết quả bỏ phiếu; test duyệt hết mọi trường hợp.
+- Lọc ảnh: nhị phân bằng tổng trượt thay cho bảng tích phân 140 MB; đổi cỡ ảnh tự viết, trùng từng điểm với thư viện `image`.
+- App: đếm số chỗ cần soát mà không sắp xếp, tìm trang đang xem bằng một lượt duyệt, lấy cỡ trang mà không nạp nội dung. Phần đọc 500 trang khi mở: 0,09 giây (bản quét), 1,3 giây (có chữ sẵn).
+- Đã thử và bỏ: tích chập Winograd (không nhanh hơn), luồng quay chờ (tốn CPU hơn, không nhanh hơn).
+
+So với bản cũ trên 72 trang thử, 46.237 từ: chữ, chỗ tô vàng và cảnh báo giống hệt.
+Bản Windows (Wine), 200 trang mẫu 38.188 từ và thông báo 2 trang 752 từ: chữ, vị trí, chỗ tô vàng, cảnh báo và bảng giống hệt; độ tin lệch cỡ 1e-7.
+
+Giao diện (Wine): chuyển từ điển từ tên cũ, OCR, lưu, mở lại file mới và file do 1.1.1 lưu, tìm chữ, OCR lại sau khi nghỉ hơn 90 giây (RAM về 271 MB) đều đúng.
+
+Đo thử việc bỏ bớt thành phần chậm, bộ dễ nhầm dấu 16 trang, 13.103 từ (không đưa vào app):
+
+| Cách | Thời gian | Từ sai | Sai không đánh dấu | Bị đánh dấu |
+| --- | --- | --- | --- | --- |
+| v1.2.0 | 180 giây | 42 | 2 | 832 |
+| Bỏ lượt đọc thứ ba | 171 giây | 276 | 2 | 832 |
+| Bỏ VietOCR ở dòng Tesseract tin từ 90% (321/624 dòng) | 121 giây | 44 | 9 | 546 |
+| Như trên, ngưỡng 95% (6/624 dòng) | 173 giây | 42 | 2 | 828 |
+
+Kết luận: giữ nguyên cả hai. Đường còn lại là chạy VietOCR trên GPU tích hợp, chưa thử được trên cloud.
+
+Chưa đo trên máy đích.
 
 ## v1.1.1: sửa lỗi tìm thấy khi test v1.1.0 trên máy đích (24/12/2026)
 

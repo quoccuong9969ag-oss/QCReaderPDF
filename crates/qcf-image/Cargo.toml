@@ -8,5 +8,5 @@ publish.workspace = true
 [dependencies]
 serde.workspace = true
 anyhow.workspace = true
-image = "0.25"
-imageproc = "0.27"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "tiff", "bmp"] }
+imageproc = { version = "0.27", default-features = false, features = ["rayon"] }

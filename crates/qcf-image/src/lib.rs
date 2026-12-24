@@ -1,9 +1,10 @@
 //! Xử lý ảnh trang: làm thẳng, bỏ đường kẻ, cắt dòng. Mọi ngưỡng tính theo ảnh 300 dpi.
-use image::{imageops, GrayImage, Luma, RgbImage};
+use image::{GrayImage, Luma, RgbImage};
 use imageproc::geometric_transformations::{warp, Border, Interpolation, Projection};
 
 pub mod bang;
 pub mod dong;
+pub mod phong;
 pub use bang::{Bang, OBang};
 pub use dong::{cat_dong, Dong};
 
@@ -91,39 +92,40 @@ fn xam_hoa(im: &RgbImage) -> (GrayImage, NhiPhan) {
     (xam, do_)
 }
 
-/// Bảng tổng tích lũy (w+1)*(h+1).
-fn tich_luy(im: &GrayImage, binh_phuong: bool) -> Vec<u64> {
-    let (w, h) = (im.width() as usize, im.height() as usize);
-    let mut t = vec![0u64; (w + 1) * (h + 1)];
-    let d = im.as_raw();
-    for y in 0..h {
-        let mut s = 0u64;
-        for x in 0..w {
-            let v = d[y * w + x] as u64;
-            s += if binh_phuong { v * v } else { v };
-            t[(y + 1) * (w + 1) + x + 1] = t[y * (w + 1) + x + 1] + s;
-        }
-    }
-    t
-}
-
-/// Ngưỡng Sauvola.
+/// Ngưỡng Sauvola. Tổng trong cửa sổ được trượt theo hàng và cột nên chỉ cần vài hàng bộ nhớ.
 pub fn nhi_phan(im: &GrayImage, ban_kinh: usize, k: f32) -> NhiPhan {
     let (w, h) = (im.width() as usize, im.height() as usize);
-    let (s1, s2) = (tich_luy(im, false), tich_luy(im, true));
     let mut ra = NhiPhan::trong(w, h);
-    let d = im.as_raw();
+    if w == 0 {
+        return ra;
+    }
+    let hang = |y: usize| &im.as_raw()[y * w..(y + 1) * w];
+    // Tổng và tổng bình phương theo cột trong cửa sổ, rồi tổng dồn theo hàng
+    let mut cot = vec![(0u32, 0u32); w];
+    let mut don = vec![(0u32, 0u32); w + 1];
     for y in 0..h {
-        let (y0, y1) = (y.saturating_sub(ban_kinh), (y + ban_kinh + 1).min(h));
-        for x in 0..w {
-            let (x0, x1) = (x.saturating_sub(ban_kinh), (x + ban_kinh + 1).min(w));
-            let n = ((y1 - y0) * (x1 - x0)) as f32;
-            let lay = |t: &[u64]| (t[y1 * (w + 1) + x1] + t[y0 * (w + 1) + x0] - t[y0 * (w + 1) + x1] - t[y1 * (w + 1) + x0]) as f32;
-            let m = lay(&s1) / n;
-            let dl = (lay(&s2) / n - m * m).max(0.0).sqrt();
-            let v = d[y * w + x] as f32;
+        for v in if y == 0 { 0..ban_kinh.min(h) } else { 0..0 } {
+            cot.iter_mut().zip(hang(v)).for_each(|(c, &p)| *c = (c.0 + p as u32, c.1 + p as u32 * p as u32));
+        }
+        if y + ban_kinh < h {
+            cot.iter_mut().zip(hang(y + ban_kinh)).for_each(|(c, &p)| *c = (c.0 + p as u32, c.1 + p as u32 * p as u32));
+        }
+        if y > ban_kinh {
+            cot.iter_mut().zip(hang(y - ban_kinh - 1)).for_each(|(c, &p)| *c = (c.0 - p as u32, c.1 - p as u32 * p as u32));
+        }
+        // Tổng dồn có thể tràn 32 bit, nhưng hiệu hai tổng thì luôn đúng vì một cửa sổ không tới 2^32
+        for (x, c) in cot.iter().enumerate() {
+            don[x + 1] = (don[x].0.wrapping_add(c.0), don[x].1.wrapping_add(c.1));
+        }
+        let cao = (y + ban_kinh + 1).min(h) - y.saturating_sub(ban_kinh);
+        for (x, (r, &v)) in ra.d[y * w..(y + 1) * w].iter_mut().zip(hang(y)).enumerate() {
+            let (a, b) = (don[x.saturating_sub(ban_kinh)], don[(x + ban_kinh + 1).min(w)]);
+            let n = (cao * ((x + ban_kinh + 1).min(w) - x.saturating_sub(ban_kinh))) as f32;
+            let m = b.0.wrapping_sub(a.0) as f32 / n;
+            let dl = (b.1.wrapping_sub(a.1) as f32 / n - m * m).max(0.0).sqrt();
+            let v = v as f32;
             // Vùng tối đều (nét rất dày) cũng tính là mực
-            ra.d[y * w + x] = (v < m * (1.0 + k * (dl / 128.0 - 1.0)) || v < 70.0) as u8;
+            *r = (v < m * (1.0 + k * (dl / 128.0 - 1.0)) || v < 70.0) as u8;
         }
     }
     ra
@@ -334,9 +336,8 @@ pub fn lam_sach(im: &RgbImage, dpi: f32) -> TrangSach {
     let (mut xam, mut do_) = xam_hoa(im);
     if (ti_le - 1.0).abs() > 0.01 {
         let (nw, nh) = ((im.width() as f32 * ti_le).round() as u32, (im.height() as f32 * ti_le).round() as u32);
-        xam = imageops::resize(&xam, nw, nh, imageops::FilterType::CatmullRom);
-        let anh_do = GrayImage::from_raw(im.width(), im.height(), do_.d).unwrap();
-        do_ = NhiPhan { w: nw as usize, h: nh as usize, d: imageops::resize(&anh_do, nw, nh, imageops::FilterType::Nearest).into_raw() };
+        xam = phong::doi_co(&xam, nw, nh, phong::Loc::CatmullRom);
+        do_ = phong::gan_nhat(&do_, nw as usize, nh as usize);
     }
     let mut mang_toi = dao_mang_toi(&mut xam);
     let mut muc = nhi_phan(&xam, 30, 0.22);

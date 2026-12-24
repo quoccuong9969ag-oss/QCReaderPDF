@@ -3,6 +3,7 @@
 use crate::{vietocr::loi, CongCu};
 use anyhow::Result;
 use image::{imageops, GrayImage, Luma};
+use qcf_image::phong;
 use ndarray::Array4;
 use ort::{environment::Environment, session::Session, value::Tensor};
 
@@ -38,7 +39,7 @@ pub fn thanh(s: &str) -> Option<usize> {
 pub fn khung(a: &GrayImage) -> GrayImage {
     let w = ((a.width() as f32 * CAO as f32 / a.height() as f32).round() as u32).clamp(8, RONG);
     let mut k = GrayImage::from_pixel(RONG, CAO, Luma([255]));
-    imageops::replace(&mut k, &imageops::resize(a, w, CAO, imageops::FilterType::Triangle), 0, 0);
+    imageops::replace(&mut k, &phong::doi_co(a, w, CAO, phong::Loc::Tuyen), 0, 0);
     k
 }
 

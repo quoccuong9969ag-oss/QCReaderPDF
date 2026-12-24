@@ -13,7 +13,7 @@ fn main() {
     let d = |t: &str| goc.join(t).display().to_string().replace('\\', "/");
     let rc = format!(
         "#pragma code_page(65001)\n1 ICON \"{}\"\n1 24 \"{}\"\n1 VERSIONINFO\nFILEVERSION {so},0\nPRODUCTVERSION {so},0\nBEGIN\nBLOCK \"StringFileInfo\"\nBEGIN\nBLOCK \"042A04B0\"\nBEGIN\n\
-         VALUE \"ProductName\", \"QCFineReaderPDF\"\nVALUE \"FileDescription\", \"QCFineReaderPDF\"\nVALUE \"CompanyName\", \"Trương Quốc Cường\"\nVALUE \"FileVersion\", \"{v}\"\nVALUE \"ProductVersion\", \"{v}\"\nEND\nEND\nBLOCK \"VarFileInfo\"\nBEGIN\nVALUE \"Translation\", 0x042A, 1200\nEND\nEND\n",
+         VALUE \"ProductName\", \"QCReaderPDF\"\nVALUE \"FileDescription\", \"QCReaderPDF\"\nVALUE \"CompanyName\", \"Trương Quốc Cường\"\nVALUE \"FileVersion\", \"{v}\"\nVALUE \"ProductVersion\", \"{v}\"\nEND\nEND\nBLOCK \"VarFileInfo\"\nBEGIN\nVALUE \"Translation\", 0x042A, 1200\nEND\nEND\n",
         d("app.ico"),
         d("app.manifest")
     );

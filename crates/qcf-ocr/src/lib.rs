@@ -1,7 +1,7 @@
 //! OCR một trang: hai engine đọc độc lập, ghép từng từ, đánh dấu chỗ lệch.
 use anyhow::Result;
 use image::RgbImage;
-use qcf_image::Bang;
+use qcf_image::{phong, Bang};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
@@ -241,6 +241,7 @@ impl MayDoc {
     }
 
     /// Đọc lại các từ lệch trên ảnh cắt sát, rồi bỏ phiếu. Từ nào đã lệch thì vẫn giữ dấu nghi.
+    /// VietOCR đọc dần từng lần và dừng ngay khi các lần còn lại không thể đổi kết quả.
     fn luot_ba(&mut self, dong: &[qcf_image::Dong], kq: &mut KetQuaTrang, ro: &[bool]) -> Result<()> {
         let viec: Vec<(usize, image::GrayImage)> = kq
             .tu
@@ -249,38 +250,42 @@ impl MayDoc {
             .filter(|(i, w)| w.doc.is_some() && !ro[*i])
             .filter_map(|(i, w)| Some((i, ghep::cat_tu(&dong[w.dong], &w.hop)?)))
             .collect();
-        if let Some(d) = std::env::var_os("QCF_CAT") {
-            for (i, a) in &viec {
-                let _ = a.save(Path::new(&d).join(format!("{i:04}.png")));
-            }
-        }
         let to: Vec<image::GrayImage> = viec
             .iter()
             .map(|(_, a)| {
-                let l = image::imageops::resize(a, a.width() * 3 / 2, a.height() * 3 / 2, image::imageops::FilterType::CatmullRom);
+                let l = phong::doi_co(a, a.width() * 3 / 2, a.height() * 3 / 2, phong::Loc::CatmullRom);
                 let mut n = image::GrayImage::from_pixel(l.width() + 20, l.height() + 20, image::Luma([255]));
                 image::imageops::replace(&mut n, &l, 10, 10);
                 n
             })
             .collect();
-        let (te, vi) = std::thread::scope(|s| {
-            let te = s.spawn(|| tesseract::doc(&self.cong_cu, &to.iter().collect::<Vec<_>>(), self.luong));
-            let them: Vec<_> = viec.iter().map(|v| ghep::bien_the(&v.1)).collect();
-            let vi = self.viet.doc_anh(&viec.iter().zip(&them).flat_map(|(v, b)| [&v.1, &b[0], &b[1]]).collect::<Vec<_>>());
-            (te.join().unwrap(), vi)
-        });
-        let (te, vi) = (te?, vi?);
+        let te = tesseract::doc(&self.cong_cu, &to.iter().collect::<Vec<_>>(), self.luong)?;
         let mut ba = vec![(String::new(), vec![]); kq.tu.len()];
-        for (k, (i, _)) in viec.iter().enumerate() {
-            let t3: String = te[k].iter().map(|w| w.c.as_str()).collect();
-            ba[*i] = (ghep::chuan_hoa(&t3), vi[k * 3..k * 3 + 3].iter().map(|v| ghep::chuan_hoa(&v.0.replace(' ', ""))).collect());
+        for ((i, _), t) in viec.iter().zip(&te) {
+            let t3: String = t.iter().map(|w| w.c.as_str()).collect();
+            ba[*i].0 = ghep::chuan_hoa(&t3);
+        }
+        let can = |ba: &[(String, Vec<String>)]| -> Vec<usize> {
+            (0..viec.len())
+                .filter(|&k| {
+                    let i = viec[k].0;
+                    let (t1, v1) = kq.tu[i].doc.as_ref().unwrap();
+                    ghep::can_doc_them([t1, &ba[i].0], &std::iter::once(v1.as_str()).chain(ba[i].1.iter().map(String::as_str)).collect::<Vec<_>>())
+                })
+                .collect()
+        };
+        for lan in 0..2 {
+            let ds = can(&ba);
+            // Lần đầu đọc ảnh cắt sát; vẫn chưa ngã ngũ thì đọc thêm hai biến thể
+            let anh: Vec<image::GrayImage> = ds.iter().flat_map(|&k| if lan == 0 { vec![viec[k].1.clone()] } else { ghep::bien_the(&viec[k].1).to_vec() }).collect();
+            let doc = self.viet.doc_anh(&anh.iter().collect::<Vec<_>>())?;
+            for (k, r) in ds.iter().zip(doc.chunks(lan + 1)) {
+                ba[viec[*k].0].1.extend(r.iter().map(|v| ghep::chuan_hoa(&v.0.replace(' ', ""))));
+            }
         }
         let mut giu = vec![];
         for ((mut w, (t3, v3)), ro) in std::mem::take(&mut kq.tu).into_iter().zip(ba).zip(ro) {
             if let (Some((t1, v1)), false) = (&w.doc, ro) {
-                if std::env::var_os("QCF_XEM").is_some() {
-                    eprintln!("T1={t1}  V1={v1}  T3={t3}  V3={v3:?}");
-                }
                 let v: Vec<&str> = std::iter::once(v1.as_str()).chain(v3.iter().map(String::as_str)).collect();
                 match ghep::bo_phieu([t1, &t3], &v) {
                     Some(c) => w.c = c,

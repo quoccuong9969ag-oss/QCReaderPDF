@@ -1,4 +1,4 @@
-# QCFineReaderPDF
+# QCReaderPDF
 
 App Windows đọc chữ bản quét tiếng Việt, đánh dấu từ chưa chắc, sửa PDF và hỗ trợ kiểm COA. Chạy hoàn toàn trên máy, không gửi dữ liệu ra mạng.
 
@@ -6,7 +6,7 @@ Người viết: Trương Quốc Cường
 
 ## Dùng app
 
-Tải file `.zip` trong mục Releases, giải nén cả thư mục rồi mở `QCFineReaderPDF.exe`. Hướng dẫn nằm trong `HUONG_DAN.txt`.
+Tải file `.zip` trong mục Releases, giải nén cả thư mục rồi mở `QCReaderPDF.exe`. Hướng dẫn nằm trong `HUONG_DAN.txt`.
 
 ## Số đo
 
@@ -21,7 +21,7 @@ Tải file `.zip` trong mục Releases, giải nén cả thư mục rồi mở `
 
 200 trang đo bằng bản Windows chạy giả lập (Wine), hai bộ còn lại đo bằng bản Linux.
 
-v1.1.0 trên máy i3-7020U, 8 GB, Windows 10: 18 đến 23 giây mỗi trang, RAM cao nhất 448 MB khi đọc chữ, mở app khoảng 0,3 giây. v1.1.1 dùng cùng bộ đọc chữ, chưa đo lại trên máy này.
+v1.1.0 trên máy i3-7020U, 8 GB, Windows 10: 18 đến 23 giây mỗi trang, RAM cao nhất 448 MB khi đọc chữ, mở app khoảng 0,3 giây. v1.2.0 nhanh hơn v1.1.1 khoảng 25% khi giả lập máy 2 nhân, chưa đo trên máy này.
 
 ## Giới hạn đã biết
 

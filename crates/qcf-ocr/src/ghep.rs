@@ -223,6 +223,18 @@ pub fn bien_the(a: &GrayImage) -> [GrayImage; 2] {
     [rong, image::imageops::blur(a, 1.0)]
 }
 
+/// Các lần đọc VietOCR còn thiếu (tổng cộng bốn) có thể làm đổi kết quả bỏ phiếu hay không.
+/// Thử mọi khả năng: trùng một cách đọc đã có, bỏ trống, một chữ mới, một chữ mới có "?" ở giữa.
+pub fn can_doc_them(t: [&str; 2], v: &[&str]) -> bool {
+    let kha: Vec<&str> = t.iter().chain(v).copied().chain(["", "\u{1}moi", "\u{1}?moi"]).collect();
+    let dau = bo_phieu(t, v);
+    let mut thu: Vec<Vec<&str>> = vec![v.to_vec()];
+    while thu[0].len() < 4 {
+        thu = thu.iter().flat_map(|d| kha.iter().map(move |k| d.iter().copied().chain([*k]).collect())).collect();
+    }
+    thu.iter().any(|v| bo_phieu(t, v) != dau)
+}
+
 /// Bỏ phiếu sau lượt ba. `v` gồm lần đọc đầu và các lần đọc lại của VietOCR, `t` tương tự của Tesseract.
 /// Trả về None nếu nên bỏ từ.
 pub fn bo_phieu(t: [&str; 2], v: &[&str]) -> Option<String> {
@@ -329,6 +341,20 @@ mod kiem {
         assert_eq!(bo_phieu(["nhận.", "nhận."], &["nhận", "nhận", "nhận"]).as_deref(), Some("nhận."));
         assert_eq!(bo_phieu(["4-3-13,", "4-3-13,"], &["4?3?13,", "4?3?13,", "4?3?13,", "4?3?13,"]).as_deref(), Some("4-3-13,"));
         assert_eq!(bo_phieu(["<67.2%", "<67.2%"], &["567.2%", "567.2%"]).as_deref(), Some("<67.2%"));
+    }
+
+    #[test]
+    fn dung_som_khong_doi_ket_qua() {
+        // Mọi tổ hợp: đọc dần rồi dừng khi được phép phải ra đúng kết quả của việc đọc đủ bốn lần
+        let c = ["", "cần", "cẩn", "cẩn.", "a?b", "≤", "-"];
+        let mut dung = 0;
+        for n in 0..c.len().pow(6) {
+            let l: Vec<&str> = (0..6).scan(n, |n, _| { let k = *n % c.len(); *n /= c.len(); Some(c[k]) }).collect();
+            let (t, v) = ([l[0], l[1]], &l[2..]);
+            let ket = [1, 2].into_iter().find(|&k| !can_doc_them(t, &v[..k])).inspect(|_| dung += 1).unwrap_or(4);
+            assert_eq!(bo_phieu(t, &v[..ket]), bo_phieu(t, v), "{t:?} {v:?} dừng ở {ket}");
+        }
+        assert!(dung > 0);
     }
 
     #[test]

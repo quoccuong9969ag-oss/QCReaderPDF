@@ -99,6 +99,20 @@ fn mo_anh(p: &Path) -> Result<RgbImage> {
     Ok(image::load_from_memory(&d).with_context(|| format!("Không mở được ảnh {}", p.display()))?.to_rgb8())
 }
 
+/// Từ điển riêng nằm trong hồ sơ của người dùng, vì thư mục app có thể chỉ đọc (Program Files).
+/// Lần đầu chạy tên mới thì chép từ điển của bản cũ sang: bản tên QCFineReaderPDF, rồi bản để cạnh file .exe.
+pub fn noi_tu_dien(ho_so: Option<PathBuf>, canh: &Path) -> PathBuf {
+    let canh = canh.join("tu_dien.txt");
+    let Some(ho_so) = ho_so else { return canh };
+    let moi = ho_so.join("QCReaderPDF").join("tu_dien.txt");
+    if moi.exists() {
+        return moi;
+    }
+    let cu = [ho_so.join("QCFineReaderPDF").join("tu_dien.txt"), canh].into_iter().find(|p| p.exists());
+    let duoc = std::fs::create_dir_all(moi.parent().unwrap()).is_ok() && cu.as_ref().is_none_or(|c| std::fs::copy(c, &moi).is_ok());
+    if duoc { moi } else { cu.unwrap_or(moi) }
+}
+
 impl Loi {
     pub fn moi(pdf: Pdf, td_tep: PathBuf) -> Self {
         Self {
@@ -231,8 +245,21 @@ impl Loi {
     }
 
     pub fn trang_dang_xem(&self) -> usize {
-        let giua = self.cy + self.vh / 3;
-        (0..self.trang.len()).rev().find(|&i| self.khung(i).1 <= giua).unwrap_or(0)
+        self.trang_o(self.cy + self.vh / 3)
+    }
+
+    /// Trang cuối cùng có mép trên không quá `y` điểm ảnh tính từ đầu tài liệu.
+    fn trang_o(&self, y: i32) -> usize {
+        let mut mep = KHE;
+        let mut n = 0;
+        for t in &self.trang {
+            if mep > y {
+                break;
+            }
+            n += 1;
+            mep += (t.cao * self.zoom) as i32 + KHE;
+        }
+        n.max(1) - 1
     }
 
     pub fn toi_trang(&mut self, i: usize) {
@@ -270,7 +297,7 @@ impl Loi {
 
     fn diem_gan(&self, x: i32, y: i32) -> (usize, f32, f32) {
         let (x, y) = (x + self.cx, y + self.cy);
-        let i = (0..self.trang.len()).rev().find(|&i| self.khung(i).1 - KHE <= y).unwrap_or(0);
+        let i = self.trang_o(y + KHE);
         let k = self.khung(i);
         (i, (x - k.0) as f32 / self.zoom, (y - k.1) as f32 / self.zoom)
     }
@@ -334,11 +361,11 @@ impl Loi {
             p.copy_from_slice(&[160, 160, 160, 255]);
         }
         let Some(tl) = &self.tl else { return a };
-        let hien: Vec<usize> = (0..self.trang.len())
-            .filter(|&i| {
-                let k = self.khung(i);
-                k.1 < self.cy + vh && k.1 + k.3 > self.cy
-            })
+        let hien: Vec<usize> = (self.trang_o(self.cy)..self.trang.len())
+            .map(|i| (i, self.khung(i)))
+            .take_while(|(_, k)| k.1 < self.cy + vh)
+            .filter(|(_, k)| k.1 + k.3 > self.cy)
+            .map(|k| k.0)
             .collect();
         // Chỉ giữ ảnh của trang đang thấy và trang kề, để RAM không tăng theo số trang
         let giu: Vec<u32> = hien.iter().flat_map(|&i| [i.saturating_sub(1), i, i + 1]).filter_map(|i| self.trang.get(i)).map(|t| t.ma).collect();
@@ -512,6 +539,11 @@ impl Loi {
     }
 
     // ---- Soát ----
+
+    /// Số mục cần soát, bằng `ds_soat().len()` nhưng không phải sắp xếp: thanh trạng thái gọi mỗi lần cuộn.
+    pub fn so_soat(&self) -> usize {
+        self.trang.iter().filter(|t| t.ocr).filter_map(|t| t.kq.as_ref()).map(|k| k.tu.iter().filter(|w| w.nghi || w.so_lieu).count() + k.canh_bao.len()).sum()
+    }
 
     pub fn ds_soat(&self) -> Vec<(usize, Muc)> {
         let mut ra = vec![];
@@ -1047,13 +1079,32 @@ mod kiem {
     }
 
     #[test]
+    fn giu_tu_dien_cua_ban_ten_cu() {
+        let d = thu_muc("ten_cu");
+        let (hs, canh) = (d.join("hs"), d.join("app"));
+        let ghi = |p: PathBuf, s: &str| {
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, s).unwrap();
+        };
+        ghi(hs.join("QCFineReaderPDF/tu_dien.txt"), "Centrient");
+        ghi(canh.join("tu_dien.txt"), "bản cũ hơn");
+        let p = noi_tu_dien(Some(hs.clone()), &canh);
+        assert_eq!((p.clone(), std::fs::read_to_string(&p).unwrap().as_str()), (hs.join("QCReaderPDF/tu_dien.txt"), "Centrient"));
+        // Từ điển mới đã có thì không bị bản cũ ghi đè; bản cũ vẫn còn nguyên
+        ghi(p.clone(), "đã sửa");
+        assert_eq!(std::fs::read_to_string(noi_tu_dien(Some(hs.clone()), &canh)).unwrap(), "đã sửa");
+        assert!(hs.join("QCFineReaderPDF/tu_dien.txt").exists());
+        assert_eq!(noi_tu_dien(None, &canh), canh.join("tu_dien.txt"));
+    }
+
+    #[test]
     fn soat_het_bang_phim_roi_luu_tim_duoc() {
         let (mut l, p) = mo_mau("soat");
         assert!(l.can_ocr(0));
         assert!(l.noi_dung().unwrap_err().to_string().contains("OCR"));
         let ma = l.trang[0].ma;
         l.nhan_kq(ma, kq(&[("Chế", false), ("thái", true), ("nghỉ", false)]));
-        assert_eq!(l.ds_soat().len(), 2);
+        assert_eq!((l.ds_soat().len(), l.so_soat()), (2, 2));
         assert!(l.soat_ke());
         assert_eq!(l.cach_doc(), [("VietOCR", "thái".to_string()), ("Tesseract", "thai".into())]);
         l.xac_nhan("thai sản");

@@ -1,8 +1,8 @@
-﻿QCFineReaderPDF - hướng dẫn nhanh
+﻿QCReaderPDF - hướng dẫn nhanh
 Người viết: Trương Quốc Cường
 
 MỞ APP
-Giải nén cả thư mục rồi bấm đúp QCFineReaderPDF.exe. Không cần cài đặt.
+Giải nén cả thư mục rồi bấm đúp QCReaderPDF.exe. Không cần cài đặt.
 Không tách riêng file .exe ra khỏi thư mục: app cần các file nằm cạnh nó.
 
 ĐỌC CHỮ BẢN QUÉT
@@ -33,7 +33,7 @@ Bấm Xuất:
 
 TỪ ĐIỂN RIÊNG
 Bấm chuột phải vào trang, chọn Từ điển riêng. Mỗi dòng một tên nguyên liệu hoặc nhà cung cấp.
-Từ điển lưu trong %APPDATA%\QCFineReaderPDF, mỗi người dùng Windows một bản.
+Từ điển lưu trong %APPDATA%\QCReaderPDF, mỗi người dùng Windows một bản.
 App chỉ gợi ý theo từ điển, không tự sửa.
 
 PHÍM TẮT

@@ -1,4 +1,6 @@
-"""Đối chiếu ONNX với bản Python gốc của VietOCR trên các đoạn cắt từ mẫu tổng hợp. Dùng: so_doan"""
+"""Đối chiếu ONNX với bản Python gốc của VietOCR trên các đoạn cắt từ mẫu tổng hợp. Dùng: so_doan
+
+Cần file giải mã do xuat_onnx.py ghi ra, đặt ở tai_ve/vietocr_giai_ma.onnx (file trong model/ đã qua gon_giai_ma.py, đầu vào khác)."""
 import json, sys, time
 from pathlib import Path
 import numpy as np, onnxruntime as ort, torch
@@ -14,7 +16,7 @@ cfg = cau_hinh(); cfg["cnn"] = dict(cfg["cnn"], pretrained=False)
 vocab = Vocab(cfg["vocab"])
 goc = VietOCR(len(vocab), cfg["backbone"], cfg["cnn"], cfg["transformer"], "transformer")
 goc.load_state_dict(torch.load(GOC / "tai_ve/vgg_transformer.pth", map_location="cpu", weights_only=True)); goc.eval()
-mh = ort.InferenceSession(str(GOC / "model/vietocr_ma_hoa.onnx")); gm = ort.InferenceSession(str(GOC / "model/vietocr_giai_ma.onnx"))
+mh = ort.InferenceSession(str(GOC / "model/vietocr_ma_hoa.onnx")); gm = ort.InferenceSession(str(GOC / "tai_ve/vietocr_giai_ma.onnx"))
 
 def doc_onnx(x):
     ck, cv = mh.run(None, {"anh": x}); sk = sv = np.zeros((6, 1, 8, 0, 32), np.float32); ids = [1]

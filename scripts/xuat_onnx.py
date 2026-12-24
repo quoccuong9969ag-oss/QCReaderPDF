@@ -1,7 +1,8 @@
 """Xuất VietOCR vgg_transformer sang ONNX, độ rộng dòng bất kỳ, giải mã có bộ nhớ đệm.
 
   vietocr_ma_hoa.onnx: anh (N,3,32,W) -> ck, cv (6,N,8,S,32)
-  vietocr_giai_ma.onnx: tok (N,), vt (1,), sk/sv (6,N,8,T,32), ck, cv -> logit (N,V), sk2, sv2
+  vietocr_giai_ma.onnx: tok (N,), vt (1,), sk/sv (6,N,8,T,32), ck, cv -> logit (N,V), sk2, sv2.
+    App dùng bản đã qua gon_giai_ma.py (cùng trọng số, đồ thị chạy nhanh hơn), không dùng thẳng file này.
 """
 import json, math, sys
 from pathlib import Path

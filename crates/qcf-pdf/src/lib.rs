@@ -177,8 +177,12 @@ impl TaiLieu {
     /// Cỡ trang hiển thị (rộng, cao), tính bằng điểm.
     pub fn co_trang(&self, i: usize) -> Result<(f32, f32)> {
         let _g = self.pdf.giu();
-        let t = self.trang(i)?;
-        Ok((t.rong, t.cao))
+        // Không nạp nội dung trang, nên mở tài liệu nhiều trang nhanh hơn
+        let mut c = [0f32; 2];
+        if unsafe { (self.h().FPDF_GetPageSizeByIndexF)(self.doc, i as c_int, &mut c) } == 0 {
+            bail!("Không mở được trang {}", i + 1);
+        }
+        Ok((c[0], c[1]))
     }
 
     /// Số phần tư vòng trang đang được xoay.

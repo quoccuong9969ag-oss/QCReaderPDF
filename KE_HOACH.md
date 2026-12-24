@@ -1,10 +1,10 @@
-# QCFineReaderPDF: kế hoạch giao AI viết app
+# QCReaderPDF: kế hoạch giao AI viết app
 
 23 thg 12, 2026 · Người viết: @Trương Quốc Cường
 
 ## Mục tiêu và phạm vi
 
-QCFineReaderPDF là app Windows cá nhân, chạy hoàn toàn trên máy. App đọc bản scan tiếng Việt đúng dấu, chỉ rõ từ nào chưa chắc, và sửa được PDF.
+QCReaderPDF là app Windows cá nhân, chạy hoàn toàn trên máy. App đọc bản scan tiếng Việt đúng dấu, chỉ rõ từ nào chưa chắc, và sửa được PDF.
 
 | Hạng mục | Đã chốt |
 | --- | --- |
@@ -143,7 +143,7 @@ App chỉ có một cửa sổ với sáu nút. Khung soát bên phải chỉ hi
 
 *Diagram: Một cửa sổ, một hàng nút, phần còn lại dành cho tài liệu (Bản phác màn hình chính, số liệu minh họa)*
 
-+ COA\_mau.pdf - QCFineReaderPDF
++ COA\_mau.pdf - QCReaderPDF
 + Mở · Lưu · Sửa · Trang · Xuất
 + OCR
 + Tìm (Ctrl+F)
@@ -210,7 +210,7 @@ Chỉ cần dán một câu lệnh bắt đầu. Nếu phiên bị ngắt, dán 
 ### Nội dung file CLAUDE.md của dự án
 
 ```
-# QCFineReaderPDF
+# QCReaderPDF
 Người viết: Trương Quốc Cường (ghi trong Cargo.toml và mục Giới thiệu của app).
 App Windows 10 LTSC 21H2 64-bit, Rust + Win32, portable, chạy hoàn toàn offline.
 Máy đích: Intel i3-7020U, RAM 8 GB, không có GPU rời. OCR chạy bằng CPU.
@@ -249,7 +249,7 @@ Người dùng không biết lập trình: báo cáo bằng tiếng Việt, ng�
 
 ## Bản cuối v1.0.0
 1. Chạy lại mọi cổng tự kiểm. Còn mục bắt buộc chưa đạt thì chưa phát hành.
-2. Dùng `gh` tạo repo private QCFineReaderPDF, push toàn bộ commit và tag.
+2. Dùng `gh` tạo repo private QCReaderPDF, push toàn bộ commit và tag.
    Không force-push, không viết lại lịch sử.
 3. Tạo Release v1.0.0 kèm file .zip portable và mã SHA-256.
 4. Tải bản .zip từ Release về thư mục tạm, giải nén, chạy smoke test.
@@ -260,7 +260,7 @@ Người dùng không biết lập trình: báo cáo bằng tiếng Việt, ng�
 ### Câu lệnh bắt đầu
 
 ```
-Đọc hết tài liệu kế hoạch QCFineReaderPDF đính kèm.
+Đọc hết tài liệu kế hoạch QCReaderPDF đính kèm.
 Tạo CLAUDE.md đúng nội dung trong kế hoạch, kiểm tra các công cụ đã cài,
 rồi làm liên tục từ Giai đoạn 0 đến Giai đoạn 10.
 Tự sang giai đoạn sau khi đạt cổng tự kiểm, tự sửa lỗi, không hỏi tôi giữa chừng.
@@ -272,7 +272,7 @@ Xong thì báo: số đo so với từng chỉ tiêu, những gì chưa đạt, 
 ### Câu lệnh tiếp tục khi phiên bị ngắt
 
 ```
-Đọc CLAUDE.md, NHAT_KY.md và git log của QCFineReaderPDF.
+Đọc CLAUDE.md, NHAT_KY.md và git log của QCReaderPDF.
 Chạy lại build, test và bench để biết trạng thái thật, rồi làm tiếp đến Giai đoạn 10
 theo đúng quy tắc trong CLAUDE.md.
 ```

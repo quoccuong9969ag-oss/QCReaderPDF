@@ -6,7 +6,7 @@ use clap::{Parser, Subcommand};
 use std::{fs, path::{Path, PathBuf}};
 
 #[derive(Parser)]
-#[command(name = "qcf", version, author, about = "QCFineReaderPDF bằng dòng lệnh")]
+#[command(name = "qcf", version, author, about = "QCReaderPDF bằng dòng lệnh")]
 struct Lenh {
     #[command(subcommand)]
     viec: Viec,

@@ -1,4 +1,4 @@
-//! QCFineReaderPDF: đọc bản quét tiếng Việt và sửa PDF, chạy hoàn toàn trên máy.
+//! QCReaderPDF: đọc bản quét tiếng Việt và sửa PDF, chạy hoàn toàn trên máy.
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 #![cfg_attr(not(windows), allow(dead_code))]
 

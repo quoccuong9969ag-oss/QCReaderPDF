@@ -1,5 +1,11 @@
 # Thay đổi
 
+## 1.2.0 - 2026-12-25
+- Đổi tên app thành QCReaderPDF. Từ điển riêng của bản cũ được chép sang tự động, file cũ giữ nguyên. PDF do bản cũ lưu vẫn mở lại được đủ kết quả.
+- OCR nhanh hơn khoảng 25% khi giả lập máy 2 nhân, RAM khi đọc giảm từ khoảng 550 xuống 430 MB. Chữ đọc được và chỗ tô vàng giữ như 1.1.1.
+- File chạy nhẹ hơn, từ 10,8 xuống 6,2 MB.
+- Mở và cuộn file nhiều trang nhẹ hơn.
+
 ## 1.1.1 - 2026-12-24
 - Sửa: để app nghỉ hơn 90 giây rồi bấm OCR lại thì báo lỗi "only one environment is allowed per process" và không đọc được trang nào.
 - Sửa: mở lại PDF do app đã lưu thì app coi là chưa OCR và không tìm được chữ. Nay mở lại tìm được ngay, còn nguyên các chỗ tô vàng và bảng để soát tiếp.
