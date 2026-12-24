@@ -4,6 +4,13 @@
 > chỉ cài đặt trên máy bản final". Không còn điểm dừng giữa các giai đoạn.
 > Bản lưu bền: `/mnt/project-files/qcfinereader/` (sao_luu, goi_goc, mau).
 
+## Giai đoạn 10: phát hành v1.0.0 (24/12/2026)
+
+- Cường ra lệnh lúc 11:16: "phát hành v1.0.0 trước, đợi lệnh rồi rồi cài trên máy". Vì vậy phát hành TRƯỚC khi chạy cổng trên máy đích, khác với kế hoạch gốc.
+- Chưa kiểm trên máy đích (i3-7020U, 8 GB, Windows 10): tốc độ, RAM, thời gian mở app, giao diện. Chưa cài gì lên máy.
+- Trước khi đẩy lên GitHub, thay vài mã lô, mã hàng và đoạn chữ lấy từ COA thật trong test, chú thích và kế hoạch bằng mã giả, trên toàn bộ commit. Số commit, ngày và tag giữ nguyên, nhưng mã băm commit đổi. Lịch sử gốc còn trong bản sao lưu `QCF_lich_su_goc_v0.9.0.bundle`.
+- Trọng số VietOCR: không có giấy phép riêng, đang hiểu theo Apache-2.0 của kho mã gốc. Phải làm rõ trước khi chia sẻ công khai.
+
 ## Giai đoạn 2 đến 9 (v0.9.0, 24/12/2026)
 
 Làm gộp nên chỉ gắn một tag v0.9.0. Sau lần dừng 09:11, Cường viết "làm tiếp" lúc 09:13.

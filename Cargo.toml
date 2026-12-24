@@ -3,7 +3,7 @@ resolver = "2"
 members = ["crates/qcf-pdf", "crates/qcf-image", "crates/qcf-ocr", "crates/qcf-export", "crates/qcf-cli", "crates/qcf-app"]
 
 [workspace.package]
-version = "0.9.0"
+version = "1.0.0"
 edition = "2021"
 authors = ["Trương Quốc Cường"]
 publish = false

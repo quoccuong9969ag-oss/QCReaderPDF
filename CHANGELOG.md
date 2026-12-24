@@ -1,5 +1,10 @@
 # Thay đổi
 
+## 1.0.0 - 2026-12-24
+- Bản phát hành đầu tiên, tính năng như 0.9.0.
+- Thêm README và ghi rõ giới hạn đã biết.
+- Chưa kiểm trên Windows 10 thật: tốc độ, RAM, thời gian mở app và giao diện.
+
 ## 0.9.0 - 2026-12-24
 - Độ chính xác: nhận ≤ và ≥ từ ảnh, từ điển riêng, đánh dấu số liệu cần xác nhận. Bỏ kiểm âm tiết vì đo không có ích.
 - OCR nhanh hơn khoảng hai lần, chạy trên luồng riêng, hủy được.
