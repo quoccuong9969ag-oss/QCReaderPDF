@@ -377,7 +377,8 @@ impl App {
                     y += p(38) + p(96);
                     dat(self.soat[2], le, y, w, p(28));
                     y += p(34);
-                    for i in 3..6 {
+                    let n = self.l.cach_doc().len().min(3);
+                    for i in 3..3 + n {
                         dat(self.soat[i], le, y, w, p(28));
                         y += p(31);
                     }
@@ -387,7 +388,6 @@ impl App {
                         y += p(34);
                     }
                     let co = self.l.soat.is_some();
-                    let n = self.l.cach_doc().len();
                     for (i, h) in self.soat.iter().enumerate() {
                         hien(*h, i == 0 || co && !(3..6).contains(&i) || (3..6).contains(&i) && i - 3 < n);
                     }
@@ -426,6 +426,11 @@ impl App {
         }
         unsafe { EnableWindow(self.nut[5], (co || self.ocr.ban) as i32) };
         dat_chu(self.nut[5], if self.ocr.ban { "Hủy" } else { "&OCR" });
+        let n = self.l.ds_soat().len();
+        let s = if n > 0 { format!("Cần soát: {n}") } else if self.l.trang.iter().any(|t| t.ocr) { "Đã soát hết".into() } else { "Chưa có trang nào được OCR".into() };
+        if doc_chu(self.soat[0]) != s {
+            dat_chu(self.soat[0], &s);
+        }
         self.trang_thai();
         self.thanh_cuon();
         ve_lai(self.xem);
@@ -513,8 +518,6 @@ impl App {
 
     /// Đưa mục đang soát vào khung bên phải.
     fn nap_soat(&mut self) {
-        let n = self.l.ds_soat().len();
-        dat_chu(self.soat[0], &if n > 0 { format!("Cần soát: {n}") } else { "Đã soát hết".into() });
         dat_chu(self.soat[1], &self.l.ly_do());
         let c = self.l.tu_soat().map(|w| w.c.clone()).unwrap_or_default();
         dat_chu(self.soat[2], &c);
@@ -1351,6 +1354,9 @@ unsafe extern "system" fn tt_xem(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRE
             let (x, y) = vung(h);
             // Giữ nguyên trang đang xem khi đổi cỡ cửa sổ
             (a.l.vw, a.l.vh) = (x, y);
+            if a.l.vua && x > 0 && a.sua.is_null() {
+                a.l.vua_ngang();
+            }
             a.thanh_cuon();
             ve_lai(h);
         }

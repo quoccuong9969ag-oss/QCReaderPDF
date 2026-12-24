@@ -112,6 +112,23 @@ pub struct MayDoc {
     pub tu_dien: chu::TuDien,
 }
 
+/// Chỗ bỏ từ mà đã nằm gần trọn trong một từ đọc được: đánh dấu chính từ đó, không khoanh thêm khung đỏ.
+fn canh_bao_vao_tu(k: &mut KetQuaTrang) {
+    let tu = &mut k.tu;
+    k.canh_bao.retain(|c| {
+        let dt = ((c[2] - c[0]) * (c[3] - c[1])).max(1.0);
+        let chong = |h: &Hop| ((c[2].min(h[2]) - c[0].max(h[0])).max(0.0) * (c[3].min(h[3]) - c[1].max(h[1])).max(0.0)) / dt;
+        let phu: Vec<usize> = (0..tu.len()).filter(|&i| !tu[i].c.is_empty() && chong(&tu[i].hop) > 0.05).collect();
+        if phu.iter().map(|&i| chong(&tu[i].hop)).sum::<f32>() < 0.6 {
+            return true;
+        }
+        for i in phu {
+            tu[i].nghi = true;
+        }
+        false
+    });
+}
+
 impl MayDoc {
     pub fn moi(cong_cu: CongCu, luong: usize) -> Result<Self> {
         let viet = vietocr::VietOcr::nap(&cong_cu, luong)?;
@@ -143,6 +160,7 @@ impl MayDoc {
                 kq.canh_bao.push(d.o.map(|v| v as f32));
             }
         }
+        canh_bao_vao_tu(&mut kq);
         chu::kiem(&mut kq, &self.tu_dien);
         kq.canh_bao.extend(t.vung_do.iter().map(|o| o.map(|v| v as f32)));
         kq.goc = t.goc;
@@ -214,5 +232,18 @@ impl MayDoc {
         }
         kq.tu = giu;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod kiem {
+    use super::*;
+
+    #[test]
+    fn canh_bao_trung_tu_da_doc() {
+        let tu = |c: &str, x: f32| Tu { c: c.into(), hop: [x, 0.0, x + 40.0, 20.0], ..Default::default() };
+        let mut k = KetQuaTrang { tu: vec![tu("ABC", 0.0), tu("PHARMA", 60.0)], canh_bao: vec![[2.0, 0.0, 15.0, 20.0], [200.0, 0.0, 230.0, 20.0]], ..Default::default() };
+        canh_bao_vao_tu(&mut k);
+        assert_eq!((k.canh_bao.len(), k.tu[0].nghi, k.tu[1].nghi), (1, true, false));
     }
 }

@@ -68,6 +68,8 @@ pub struct Loi {
     pub nguon: Vec<PathBuf>,
     pub trang: Vec<TrangMo>,
     pub zoom: f32,
+    /// Đang để vừa bề ngang: đổi cỡ khung thì tự khớp lại.
+    pub vua: bool,
     pub cx: i32,
     pub cy: i32,
     pub vw: i32,
@@ -98,7 +100,7 @@ fn mo_anh(p: &Path) -> Result<RgbImage> {
 impl Loi {
     pub fn moi(pdf: Pdf, td_tep: PathBuf) -> Self {
         Self {
-            pdf, td: TuDien::doc(&td_tep), td_tep, tl: None, nguon: vec![], trang: vec![], zoom: 1.0, cx: 0, cy: 0, vw: 800, vh: 600, kho: vec![], hoan_tac: vec![],
+            pdf, td: TuDien::doc(&td_tep), td_tep, tl: None, nguon: vec![], trang: vec![], zoom: 1.0, vua: true, cx: 0, cy: 0, vw: 800, vh: 600, kho: vec![], hoan_tac: vec![],
             ma_moi: 0, soat: None, tim_chu: String::new(), tim: vec![], tim_vt: 0, da_doi: false, che_do: CheDo::Xem, sua: None, keo: None,
         }
     }
@@ -244,6 +246,7 @@ impl Loi {
         }
         let (i, px, py) = self.diem_gan(x, y);
         self.zoom = z.clamp(0.2, 6.0);
+        self.vua = false;
         let k = self.khung(i);
         self.cx = k.0 + (px * self.zoom) as i32 - x;
         self.cy = k.1 + (py * self.zoom) as i32 - y;
@@ -251,10 +254,14 @@ impl Loi {
     }
 
     pub fn vua_ngang(&mut self) {
+        self.vua = true;
         if let Some(r) = self.trang.iter().map(|t| t.rong).reduce(f32::max) {
-            let i = self.trang_dang_xem();
+            // Giữ chỗ đang đọc ở mép trên khung nhìn
+            let (i, _, y) = self.diem_gan(0, 0);
             self.zoom = ((self.vw - KHE * 2) as f32 / r).clamp(0.2, 6.0);
-            self.toi_trang(i);
+            self.cx = 0;
+            self.cy = self.khung(i).1 + (y * self.zoom) as i32;
+            self.chan_cuon();
         }
     }
 
