@@ -33,6 +33,10 @@ enum Viec {
         /// Các file kết quả, theo thứ tự trang
         ket_qua: Vec<PathBuf>,
     },
+    /// Xuất tài liệu ra file: đuôi .xlsx, .docx hoặc .txt. Trang quét được OCR trước
+    Xuat { tep: PathBuf, ra: PathBuf },
+    /// Trích thông tin lô và so kết quả với giới hạn
+    Qc { tep: PathBuf },
     /// Đọc file PDF, PNG hoặc JPG; ghi kết quả JSON và TXT
     Ocr {
         tep: Vec<PathBuf>,
@@ -59,8 +63,50 @@ fn main() -> Result<()> {
     match Lenh::parse().viec {
         Viec::Bench { chuan, ket_qua, am_tiet } => bench(chuan, ket_qua, am_tiet),
         Viec::BenchDong { chuan, ket_qua } => bench_dong(chuan, ket_qua),
+        Viec::Xuat { tep, ra } => {
+            let b: Vec<_> = noi_dung(&tep)?.iter().map(qcf_export::bo_cuc).collect();
+            match ra.extension().and_then(|e| e.to_str()) {
+                Some("xlsx") => qcf_export::ghi_xlsx(&ra, &b),
+                Some("docx") => qcf_export::ghi_word(&ra, &b),
+                Some("txt") => qcf_export::ghi_txt(&ra, &b),
+                _ => bail!("Chỉ xuất được .xlsx, .docx, .txt"),
+            }
+        }
+        Viec::Qc { tep } => {
+            let k = noi_dung(&tep)?;
+            let l = qcf_export::qc::trich_lo(&k);
+            for (n, t) in qcf_export::qc::TEN_TRUONG.iter().zip(&l.truong) {
+                println!("{n}: {} [gốc: {}]{}", t.gia_tri, t.goc, if t.mo_ho { " (ngày/tháng?)" } else { "" });
+            }
+            for d in qcf_export::qc::kiem_gioi_han(&k) {
+                println!("tr.{} {} | {} | {} | {:?}{}", d.trang + 1, d.chi_tieu, d.gioi_han, d.ket_qua, d.ket_luan, if d.nghi { " (chưa soát)" } else { "" });
+            }
+            Ok(())
+        }
         Viec::Ocr { tep, ra, dpi, luong, anh } => ocr(tep, ra, dpi, luong, anh),
     }
+}
+
+/// Nội dung mọi trang của một file PDF: lấy chữ có sẵn, hoặc OCR. File .json là kết quả OCR đã lưu.
+fn noi_dung(tep: &Path) -> Result<Vec<qcf_ocr::KetQuaTrang>> {
+    let ds: Vec<PathBuf> = if tep.is_dir() { let mut v: Vec<_> = fs::read_dir(tep)?.filter_map(|e| Some(e.ok()?.path())).collect(); v.sort(); v } else { vec![tep.into()] };
+    if ds.iter().any(|p| p.extension().is_some_and(|e| e == "json")) {
+        return ds.iter().filter(|p| p.extension().is_some_and(|e| e == "json")).map(|p| { let mut k: qcf_ocr::KetQuaTrang = doc(p)?; k.doi_ti_le(0.24); Ok(k) }).collect();
+    }
+    let cc = qcf_ocr::CongCu::tim();
+    let t = qcf_pdf::Pdf::mo(&cc.pdfium)?.mo_tep(tep)?;
+    let mut may = None;
+    (0..t.so_trang())
+        .map(|i| {
+            if !qcf_export::trang::can_ocr(&t, i)? {
+                return qcf_export::trang::lay_chu(&t, i, &Default::default());
+            }
+            if may.is_none() {
+                may = Some(qcf_ocr::MayDoc::moi(cc.clone(), 4)?);
+            }
+            qcf_export::trang::ocr(may.as_mut().unwrap(), &t.ve_trang(i, qcf_export::trang::DPI)?)
+        })
+        .collect()
 }
 
 fn bench_dong(chuan: PathBuf, ket_qua: Vec<PathBuf>) -> Result<()> {
@@ -111,7 +157,7 @@ fn ocr(tep: Vec<PathBuf>, ra: PathBuf, dpi: Option<f32>, luong: usize, co_anh: b
             let k = may.doc_trang(&im, d)?;
             let ten = if la_pdf { format!("{ten}_{}", i + 1) } else { ten.clone() };
             fs::write(ra.join(format!("{ten}.json")), serde_json::to_string(&k)?)?;
-            fs::write(ra.join(format!("{ten}.txt")), cham::thanh_chu(&k))?;
+            fs::write(ra.join(format!("{ten}.txt")), qcf_export::thanh_txt(&[qcf_export::bo_cuc(&k)]))?;
             if co_anh {
                 ve_ket_qua(im, &k).save(ra.join(format!("{ten}_xem.png")))?;
             }

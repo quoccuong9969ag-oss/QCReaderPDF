@@ -1,0 +1,46 @@
+﻿QCFineReaderPDF - hướng dẫn nhanh
+Người viết: Trương Quốc Cường
+
+MỞ APP
+Giải nén cả thư mục rồi bấm đúp QCFineReaderPDF.exe. Không cần cài đặt.
+Không tách riêng file .exe ra khỏi thư mục: app cần các file nằm cạnh nó.
+
+ĐỌC CHỮ BẢN QUÉT
+1. Bấm Mở (Ctrl+O), hoặc kéo file PDF, ảnh quét vào cửa sổ.
+2. Bấm OCR. Bấm Esc nếu muốn dừng.
+3. Soát các chỗ được đánh dấu:
+   - Tô vàng: chữ chưa chắc.
+   - Tô xanh nhạt: số liệu, luôn cần xác nhận.
+   - Khung đỏ: có mực nhưng app không đọc được.
+   F8 để tới chỗ kế tiếp. Enter để xác nhận. Gõ lại ngay trong ô nếu sai.
+4. Bấm Lưu (Ctrl+S). App luôn lưu ra file mới, không ghi đè file gốc.
+   File đã lưu tìm và chép được chữ.
+
+SỬA PDF
+Bấm Sửa rồi chọn kiểu sửa, sau đó bấm vào chỗ cần sửa trên trang.
+Trên bản quét, app che chữ cũ và viết chữ mới lên trên; ảnh gốc vẫn nằm bên dưới lớp che.
+Vì vậy KHÔNG dùng "Che một vùng" để giấu thông tin mật.
+Ctrl+Z để hoàn tác, tối đa 10 bước.
+
+QUẢN LÝ TRANG
+Bấm F4 để hiện cột ảnh trang, chọn một hoặc nhiều trang (giữ Ctrl hoặc Shift), rồi bấm Trang.
+
+XUẤT FILE VÀ KIỂM COA
+Bấm Xuất:
+- Excel, Word, TXT: chỗ chưa soát được tô vàng trong Excel và Word.
+- Trích thông tin lô: tên hàng, số lô, ngày, nhà sản xuất ra một dòng Excel. Phải xác nhận từng trường.
+- So kết quả với giới hạn: báo dòng nằm ngoài giới hạn. Dòng nào app không chắc sẽ ghi "Tự xem".
+
+TỪ ĐIỂN RIÊNG
+Bấm chuột phải vào trang, chọn Từ điển riêng. Mỗi dòng một tên nguyên liệu hoặc nhà cung cấp.
+App chỉ gợi ý theo từ điển, không tự sửa.
+
+PHÍM TẮT
+Ctrl+O mở, Ctrl+S lưu, Ctrl+F tìm, F3 kết quả kế tiếp, Ctrl+Z hoàn tác,
+F8 chỗ cần soát kế tiếp, F4 cột ảnh trang, F9 khung soát,
+Ctrl+lăn chuột để phóng to, Ctrl+0 vừa bề ngang.
+
+LƯU Ý
+- Nên quét từ 300 dpi. Dưới 200 dpi app dễ đọc mất dấu chấm thập phân.
+- Hai bộ đọc chữ vẫn có thể cùng đọc sai một chỗ. Hãy đối chiếu số liệu quan trọng với bản gốc.
+- App chạy hoàn toàn trên máy, không gửi dữ liệu ra mạng.

@@ -35,7 +35,8 @@ impl DocNen {
         let (gui, viec) = mpsc::channel::<Viec>();
         let (tin, nhan) = mpsc::channel();
         std::thread::spawn(move || {
-            let luong = std::thread::available_parallelism().map_or(2, |n| n.get());
+            // Theo số nhân thật: hai luồng trên một nhân làm Tesseract và VietOCR tranh nhau, chậm hơn
+            let luong = std::thread::available_parallelism().map_or(2, |n| (n.get() / 2).max(2));
             let mut may: Option<MayDoc> = None;
             let bao = Arc::new(bao);
             let gui_tin = move |t: Tin| {

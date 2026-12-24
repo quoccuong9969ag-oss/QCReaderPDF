@@ -228,10 +228,6 @@ fn manh_dong(k: &KetQuaTrang) -> Vec<Vec<usize>> {
     m.into_values().collect()
 }
 
-pub fn thanh_chu(k: &KetQuaTrang) -> String {
-    manh_dong(k).iter().map(|d| d.iter().map(|&i| k.tu[i].c.as_str()).collect::<Vec<_>>().join(" ") + "\n").collect()
-}
-
 /// Chấm khi bản chuẩn chỉ có chữ. Mỗi dòng chuẩn ghép với một mảnh dòng, hoặc vài mảnh liền nhau cùng hàng,
 /// có ít lỗi nhất. Dòng đọc được mà không có trong bản chuẩn thì bỏ qua.
 pub fn cham_dong(chuan: &[&str], trang: &[KetQuaTrang]) -> (Diem, Vec<(String, String, usize)>) {

@@ -241,6 +241,12 @@ pub fn bo_phieu(t: [&str; 2], v: &[&str]) -> Option<String> {
     if t1.contains(['<', '>', '≤', '≥']) {
         return Some(t1.to_string());
     }
+    // VietOCR đọc dấu nối nhỏ giữa hai số thành "?": một cách đọc có "?" ở giữa từ thì không đáng tin
+    let hoi = |s: &str| s.trim_end_matches(['?', '.', ')', '"']).contains('?');
+    if hoi(v1) && !hoi(t1) {
+        let co: Vec<&str> = v[1..].iter().copied().filter(|s| !s.is_empty() && !hoi(s)).collect();
+        return Some(if co.len() * 2 > v.len() && t1 != t[1] { co[0].into() } else { t1.into() });
+    }
     // VietOCR có thêm lần đọc nên phiếu Tesseract nặng hơn một chút, nhưng cả hai phiếu vẫn thua ba phiếu VietOCR
     let mut diem: Vec<(&str, u32)> = vec![];
     for (s, p) in v.iter().map(|s| (*s, 10)).chain(t.iter().map(|s| (*s, 13))) {
@@ -321,6 +327,7 @@ mod kiem {
         assert_eq!(bo_phieu(["a", "a"], &["b", "b", "b"]).as_deref(), Some("b"));
         assert_eq!(bo_phieu(["•", ""], &["-", ""]).as_deref(), Some("•"));
         assert_eq!(bo_phieu(["nhận.", "nhận."], &["nhận", "nhận", "nhận"]).as_deref(), Some("nhận."));
+        assert_eq!(bo_phieu(["4-3-13,", "4-3-13,"], &["4?3?13,", "4?3?13,", "4?3?13,", "4?3?13,"]).as_deref(), Some("4-3-13,"));
         assert_eq!(bo_phieu(["<67.2%", "<67.2%"], &["567.2%", "567.2%"]).as_deref(), Some("<67.2%"));
     }
 

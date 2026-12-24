@@ -205,11 +205,11 @@ pub struct ThongTinLo {
 }
 
 const NHAN: [&[&str]; 5] = [
-    &["name of product", "name of material", "product name", "material name", "item name", "tên nguyên liệu", "tên sản phẩm", "tên hàng", "tên mẫu", "commodity", "product", "material"],
+    &["name of product", "name of material", "product name", "material name", "item name", "tên nguyên liệu", "tên sản phẩm", "tên hàng", "tên mẫu", "commodity", "product description", "description of goods", "product", "material"],
     &["lot/batch number", "lot/batch no", "batch/lot no", "batch number", "lot number", "batch no", "lot no", "số lô sản xuất", "số lô sx", "số lô", "lô sx", "batch", "lot"],
-    &["date of manufacturing", "date of manufacture", "manufacturing date", "manufactured date", "manufacture date", "manufactured on", "production date", "date of production", "mfg. date", "mfg date", "mfd", "ngày sản xuất", "nsx"],
-    &["date of expiry", "expiration date", "expiry date", "exp. date", "exp date", "exp.", "retest date", "re-test date", "date of retest", "retest", "re-test", "best before", "hạn sử dụng", "hạn dùng", "ngày kiểm lại", "ngày kiểm tra lại", "hd"],
-    &["name of manufacturer", "manufacturer name", "manufactured by", "manufacturer", "nhà sản xuất", "cơ sở sản xuất", "produced by", "made by"],
+    &["date of manufacturing", "date of manufacture", "manufacturing date", "manufactured date", "manufacture date", "manufactured on", "production date", "date of production", "mfg. date", "mfg date", "manufact. date", "manuf. date", "mfd", "ngày sản xuất", "nsx"],
+    &["date of expiry", "expiration date", "expiry date", "exp. date", "exp date", "exp.", "retest date", "re-test date", "date of retest", "retest", "re-test", "re-evaluation date", "best before", "hạn sử dụng", "hạn dùng", "ngày kiểm lại", "ngày kiểm tra lại", "hd"],
+    &["name of manufacturer", "manufacturer name", "manufactured by", "manufacturing site", "production and release site", "production site", "manufacturer", "nhà sản xuất", "cơ sở sản xuất", "produced by", "made by"],
 ];
 
 fn chuan(s: &str) -> String {
@@ -267,6 +267,8 @@ pub fn trich_lo(trang: &[KetQuaTrang]) -> ThongTinLo {
         match i {
             // Số lô phải có chữ số
             1 if !v.chars().any(|c| c.is_ascii_digit()) => return,
+            // Nhiều lô cách nhau bằng dấu phẩy thì giữ cả danh sách
+            1 if v.contains(',') && v.split(',').all(|p| p.trim().split(' ').count() == 1 && p.chars().any(|c| c.is_ascii_digit())) => {}
             1 => t.gia_tri = v.split_whitespace().next().unwrap().trim_end_matches([',', ';', '.']).into(),
             2 | 3 => match tim_ngay(v) {
                 Some(n) => {
@@ -284,9 +286,19 @@ pub fn trich_lo(trang: &[KetQuaTrang]) -> ThongTinLo {
         ra.truong[i] = t;
     };
     for (tr, k) in trang.iter().enumerate() {
+        // Nhãn đứng một mình ở dòng trên, giá trị ở khối ngay dưới, như "Manufacturing site"
+        let mut cho: Option<(usize, usize)> = None;
         for b in bo_cuc(k) {
+            if let (Some((i, k)), Khoi::Doan(d)) = (cho.take(), &b) {
+                dat(i, k, &d.dong[0].iter().map(|m| noi(m)).collect::<Vec<_>>().join(" "), tr);
+            }
             match b {
                 Khoi::Doan(d) => {
+                    if let [h] = &d.dong[..] {
+                        if let [m] = &h[..] {
+                            cho = NHAN.iter().enumerate().find_map(|(i, n)| sau_nhan(&noi(m), n).filter(|r| r.0 >= 8 && r.1.trim_matches([':', ' ']).is_empty()).map(|r| (i, r.0)));
+                        }
+                    }
                     for h in &d.dong {
                         let m: Vec<String> = h.iter().map(|m| noi(m)).collect();
                         hang(&m, tr, &mut dat);
@@ -335,7 +347,8 @@ fn hang(m: &[String], tr: usize, dat: &mut impl FnMut(usize, usize, &str, usize)
                 if sau.contains(':') || k >= 8 {
                     dat(i, k + 30 * sau.contains(':') as usize, &v, tr);
                 }
-            } else if let Some(p) = m.get(j + 1) {
+            } else if let Some(p) = m[j + 1..].iter().find(|p| i != 0 || p.chars().any(char::is_alphabetic)) {
+                // Tên hàng có thể đứng sau mã hàng chỉ gồm chữ số
                 dat(i, k + 25, p.trim_start_matches([':', ' ']), tr);
             }
         }
@@ -461,7 +474,7 @@ fn cac_so(s: &str) -> Vec<So> {
         if !c[i].is_ascii_digit() || (i > 0 && c[i - 1].is_alphabetic()) {
             // Bỏ cả mã như "C70"
             if c[i].is_alphabetic() {
-                while i < c.len() && c[i].is_alphanumeric() {
+                while i < c.len() && (c[i].is_alphanumeric() || (matches!(c[i], '.' | ',') && c[i - 1].is_ascii_digit() && c.get(i + 1).is_some_and(char::is_ascii_digit))) {
                     i += 1;
                 }
             } else {
@@ -492,7 +505,12 @@ fn cac_so(s: &str) -> Vec<So> {
 type Khoang = (Option<(So, bool)>, Option<(So, bool)>); // dưới, trên; bool: gồm cả mốc
 
 fn gioi_han(s: &str) -> Option<Khoang> {
-    let t = chuan(s);
+    let t = chuan(s).replace("<=", "≤").replace(">=", "≥").replace("< =", "≤").replace("> =", "≥");
+    // OCR hay dính chữ vào số: "max0.4"
+    let t = ["max", "min", "nmt", "nlt"].iter().fold(t, |t, w| match t.strip_prefix(w) {
+        Some(s) if s.starts_with(|c: char| c.is_ascii_digit()) => format!("{w} {s}"),
+        _ => t,
+    });
     let so = cac_so(&t);
     let co = |ds: &[&str]| ds.iter().any(|d| t.contains(d));
     let c: Vec<char> = t.chars().collect();
@@ -539,9 +557,9 @@ fn gioi_han(s: &str) -> Option<Khoang> {
         '≥' => return Some((Some((x, true)), None)),
         _ => {}
     }
-    if co(&["not more than", "nmt", "no more than", "max", "không quá", "không lớn hơn", "không được quá", "tối đa", "less than or equal"]) {
+    if co(&["not more than", "nmt", "no more than", "max", "≦", "không quá", "không lớn hơn", "không được quá", "tối đa", "less than or equal"]) {
         Some((None, Some((x, true))))
-    } else if co(&["not less than", "nlt", "no less than", "min.", "minimum", "không ít hơn", "không nhỏ hơn", "không dưới", "không được dưới", "tối thiểu", "at least"]) {
+    } else if co(&["not less than", "nlt", "no less than", "min", "≧", "không ít hơn", "không nhỏ hơn", "không dưới", "không được dưới", "tối thiểu", "at least"]) {
         Some((Some((x, true)), None))
     } else if co(&["less than", "nhỏ hơn", "dưới", "below"]) {
         Some((None, Some((x, false))))
@@ -616,18 +634,29 @@ pub fn kiem_gioi_han(trang: &[KetQuaTrang]) -> Vec<DongKiem> {
                 t.chars().count() < 60 && ds.iter().any(|d| t.contains(d))
             });
             // Hàng tiêu đề có thể không nằm ở đầu bảng
-            let Some((h0, cg, ck)) = (0..b.hang).find_map(|h| {
-                let g = tim(h, &["specification", "tiêu chuẩn", "acceptance criteria", "limit", "giới hạn", "yêu cầu", "standard"])?;
+            // Giới hạn nằm trong một cột, hoặc tách hai cột Minimum và Maximum
+            let Some((h0, cg, ct, ck)) = (0..b.hang).find_map(|h| {
                 let k = tim(h, &["result", "kết quả"])?;
-                (g != k).then_some((h, g, k))
+                if let Some(g) = tim(h, &["specification", "tiêu chuẩn", "acceptance criteria", "limit", "giới hạn", "yêu cầu", "standard"]).filter(|g| *g != k) {
+                    return Some((h, g, None, k));
+                }
+                let (a, b) = (tim(h, &["minimum", "tối thiểu"])?, tim(h, &["maximum", "tối đa"])?);
+                (a != b && a != k && b != k).then_some((h, a, Some(b), k))
             }) else { continue };
             let cc = tim(h0, &["test", "chỉ tiêu", "parameter", "item", "phép thử", "characteristic"]).filter(|c| *c != cg && *c != ck).unwrap_or(0);
             for h in h0 + 1..b.hang {
-                let (g, q) = (chu(h, cg), chu(h, ck));
+                let (mut g, q) = (chu(h, cg), chu(h, ck));
+                if let Some(ct) = ct {
+                    let tr = chu(h, ct);
+                    let so = |s: &str| s.trim().chars().next().is_some_and(|c| c.is_ascii_digit());
+                    let a = if so(&g) { format!("≥ {}", g.trim()) } else { g.trim().to_string() };
+                    let b = if so(&tr) { format!("≤ {}", tr.trim()) } else { tr.trim().to_string() };
+                    g = format!("{a} {b}").trim().to_string();
+                }
                 if g.trim().is_empty() && q.trim().is_empty() || o(h, cg).map(|o| (o.h0, o.c0)) == o(h, ck).map(|o| (o.h0, o.c0)) {
                     continue;
                 }
-                let nghi = [cg, ck].iter().filter_map(|&c| o(h, c)).any(|o| o.dong.iter().flatten().any(|w| w.nghi));
+                let nghi = [Some(cg), ct, Some(ck)].iter().flatten().filter_map(|&c| o(h, c)).any(|o| o.dong.iter().flatten().any(|w| w.nghi));
                 ra.push(DongKiem { trang: tr, chi_tieu: chu(h, cc), ket_luan: so_ket_qua(&g, &q), gioi_han: g, ket_qua: q, nghi });
             }
         }
@@ -677,11 +706,15 @@ mod kiem {
             ("Không quá 0,9", "0.90", Dat),
             ("Not less than 900 µg/mg", "912", Dat),
             ("250 ± 5", "256", Ngoai),
+            ("<= 0,5", "0,1", Dat),
+            ("max0.4", "0.2", Dat),
+            ("max. 3 NTU", "3.4", Ngoai),
+            ("≥ 7.00 ≤ 11.00", "9.12 %", Dat),
             ("≥ 98.0% ≤ 102.0%", "100.2%", Dat),
         ] {
             assert_eq!(so_ket_qua(g, k), r, "{g} | {k}");
         }
-        for (g, k) in [("White powder", "White powder"), ("≤ 0.5%", "ND"), ("≤ 0.5%", ""), ("≤ 0.5%", "10 ppm"), ("NLT 95%", "<98%"), ("≤ 2", "1.234"), ("≤ 0.5", "0.1; 0.2")] {
+        for (g, k) in [("White powder", "White powder"), ("≤ 0.5%", "ND"), ("≤ 0.5%", ""), ("≤ 0.5%", "10 ppm"), ("NLT 95%", "<98%"), ("≤ 2", "1.234"), ("≤ 0.5", "0.1; 0.2"), ("≤ 0,2", "<i0,1")] {
             assert!(matches!(so_ket_qua(g, k), KhongSo(_)), "{g} | {k}");
         }
     }

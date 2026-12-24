@@ -1442,6 +1442,7 @@ dependencies = [
  "anyhow",
  "clap",
  "image",
+ "qcf-export",
  "qcf-image",
  "qcf-ocr",
  "qcf-pdf",
