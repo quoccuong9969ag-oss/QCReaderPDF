@@ -86,18 +86,20 @@ fn ocr(tep: Vec<PathBuf>, ra: PathBuf, dpi: Option<f32>, luong: usize, co_anh: b
     for t in &tep {
         let ten = t.file_stem().context("Tên file trống")?.to_string_lossy().to_string();
         let la_pdf = t.extension().is_some_and(|e| e.eq_ignore_ascii_case("pdf"));
+        let mut tl = None;
         let so = if la_pdf {
             if pdf.is_none() {
                 pdf = Some(qcf_pdf::Pdf::mo(&cc.pdfium)?);
             }
-            pdf.as_ref().unwrap().so_trang(t)?
+            tl = Some(pdf.as_ref().unwrap().mo_tep(t)?);
+            tl.as_ref().unwrap().so_trang()
         } else {
             1
         };
         for i in 0..so {
             let bd = std::time::Instant::now();
             let (im, d) = if la_pdf {
-                (pdf.as_ref().unwrap().ve_trang(t, i, 300.0)?, 300.0)
+                (tl.as_ref().unwrap().ve_trang(i, 300.0)?, 300.0)
             } else {
                 let im = image::open(t)?.to_rgb8();
                 let d = dpi.unwrap_or_else(|| (im.width().min(im.height()) as f32 / 8.27 / 10.0).round() * 10.0);

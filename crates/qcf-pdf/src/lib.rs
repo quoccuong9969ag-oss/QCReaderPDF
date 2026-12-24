@@ -1,34 +1,438 @@
-//! Đọc và vẽ PDF bằng PDFium.
-use anyhow::{Context, Result};
+//! Đọc, vẽ và sửa PDF bằng PDFium.
+//!
+//! Tọa độ dùng ngoài module này là điểm (1/72 inch) trên trang đang hiển thị: gốc ở góc trên trái, y đi xuống,
+//! đã tính cả góc xoay của trang.
+use anyhow::{anyhow, bail, Context, Result};
 use image::RgbImage;
-use pdfium_render::prelude::*;
-use std::path::Path;
+use std::{collections::HashMap, os::raw::{c_int, c_ulong, c_void}, path::Path, ptr::null_mut, sync::{Arc, Mutex, MutexGuard}};
 
-pub struct Pdf {
-    pdfium: Pdfium,
-}
+mod ffi;
+pub mod sua;
+use ffi::{GhiTep, Ham, MaTran, P};
+
+pub type Hop = [f32; 4];
+
+/// PDFium không chạy được trên nhiều luồng cùng lúc: mọi lời gọi đi qua một khóa.
+struct Khoa(Mutex<()>, Ham);
+unsafe impl Send for Khoa {}
+unsafe impl Sync for Khoa {}
+
+#[derive(Clone)]
+pub struct Pdf(Arc<Khoa>);
 
 impl Pdf {
-    /// `thu_vien`: đường dẫn tới pdfium.dll hoặc libpdfium.so.
+    /// `thu_vien`: đường dẫn tới pdfium.dll hoặc libpdfium.so. Mỗi tiến trình chỉ nên gọi một lần.
     pub fn mo(thu_vien: &Path) -> Result<Self> {
-        let b = Pdfium::bind_to_library(thu_vien).with_context(|| format!("Không nạp được {}", thu_vien.display()))?;
-        Ok(Self { pdfium: Pdfium::new(b) })
+        let h = Ham::nap(thu_vien).with_context(|| format!("Không nạp được {}", thu_vien.display()))?;
+        unsafe { (h.FPDF_InitLibrary)() };
+        Ok(Self(Arc::new(Khoa(Mutex::new(()), h))))
     }
 
-    pub fn so_trang(&self, tep: &Path) -> Result<usize> {
-        Ok(self.nap(tep)?.pages().len() as usize)
+    fn giu(&self) -> MutexGuard<'_, ()> {
+        self.0 .0.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    fn nap(&self, tep: &Path) -> Result<PdfDocument<'_>> {
-        // Đọc bằng Rust để đường dẫn có dấu luôn mở được
+    fn h(&self) -> &Ham {
+        &self.0 .1
+    }
+
+    pub fn mo_tep(&self, tep: &Path) -> Result<TaiLieu> {
+        // Đọc bằng Rust để đường dẫn có dấu luôn mở được, và để không giữ khóa trên file gốc
         let d = std::fs::read(tep).with_context(|| format!("Không đọc được {}", tep.display()))?;
-        self.pdfium.load_pdf_from_byte_vec(d, None).with_context(|| format!("Không mở được PDF {}", tep.display()))
+        self.tu_byte(d).with_context(|| format!("Không mở được {}", tep.display()))
     }
 
-    pub fn ve_trang(&self, tep: &Path, trang: usize, dpi: f32) -> Result<RgbImage> {
-        let tl = self.nap(tep)?;
-        let p = tl.pages().get(trang as _)?;
-        let anh = p.render_with_config(&PdfRenderConfig::new().scale_page_by_factor(dpi / 72.0))?;
-        Ok(anh.as_image()?.to_rgb8())
+    pub fn tu_byte(&self, d: Vec<u8>) -> Result<TaiLieu> {
+        let _g = self.giu();
+        let d = Arc::new(d);
+        let doc = unsafe { (self.h().FPDF_LoadMemDocument64)(d.as_ptr() as *const c_void, d.len(), std::ptr::null()) };
+        if doc.is_null() {
+            bail!(match unsafe { (self.h().FPDF_GetLastError)() } {
+                4 => "File PDF có đặt mật khẩu; app không hỗ trợ",
+                3 => "File hỏng hoặc không phải PDF",
+                _ => "PDFium không mở được file",
+            });
+        }
+        Ok(TaiLieu { pdf: self.clone(), doc, _du_lieu: Some(d), font: HashMap::new() })
     }
+
+    pub fn moi(&self) -> TaiLieu {
+        let _g = self.giu();
+        TaiLieu { pdf: self.clone(), doc: unsafe { (self.h().FPDF_CreateNewDocument)() }, _du_lieu: None, font: HashMap::new() }
+    }
+}
+
+/// Một chữ trong lớp chữ của PDF.
+#[derive(Debug, Clone)]
+pub struct KyTu {
+    pub c: char,
+    pub hop: Hop,
+}
+
+/// Một từ kèm vị trí, dùng để tìm kiếm và để ghi lớp chữ.
+#[derive(Debug, Clone)]
+pub struct TuPdf {
+    pub c: String,
+    pub hop: Hop,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum LopChu {
+    /// Chữ thật, lấy trực tiếp được.
+    Tot,
+    /// Không có chữ, hoặc trang là ảnh quét.
+    Khong,
+    /// Có chữ nhưng bảng mã hỏng hoặc là lớp chữ ẩn do phần mềm khác tạo.
+    Hong,
+}
+
+pub struct TaiLieu {
+    pub(crate) pdf: Pdf,
+    pub(crate) doc: P,
+    /// PDFium đọc thẳng từ vùng nhớ này nên phải giữ tới khi đóng.
+    _du_lieu: Option<Arc<Vec<u8>>>,
+    pub(crate) font: HashMap<usize, P>,
+}
+unsafe impl Send for TaiLieu {}
+
+impl Drop for TaiLieu {
+    fn drop(&mut self) {
+        let _g = self.pdf.giu();
+        unsafe {
+            for f in self.font.values() {
+                (self.pdf.h().FPDFFont_Close)(*f);
+            }
+            (self.pdf.h().FPDF_CloseDocument)(self.doc);
+        }
+    }
+}
+
+/// Trang đang mở; tự đóng khi ra khỏi phạm vi. Người gọi phải đang giữ khóa.
+pub(crate) struct Trang<'a> {
+    pub h: &'a Ham,
+    pub p: P,
+    pub rong: f32,
+    pub cao: f32,
+}
+impl Drop for Trang<'_> {
+    fn drop(&mut self) {
+        unsafe { (self.h.FPDF_ClosePage)(self.p) }
+    }
+}
+/// PDFium đổi tọa độ bằng số nguyên: phóng to để giữ độ chính xác.
+const PHONG: f32 = 200.0;
+
+impl Trang<'_> {
+    fn co(&self) -> (c_int, c_int) {
+        ((self.rong * PHONG) as c_int, (self.cao * PHONG) as c_int)
+    }
+    /// Từ tọa độ hiển thị sang tọa độ trong PDF.
+    pub fn vao(&self, x: f32, y: f32) -> (f32, f32) {
+        let ((w, h), mut a, mut b) = (self.co(), 0f64, 0f64);
+        unsafe { (self.h.FPDF_DeviceToPage)(self.p, 0, 0, w, h, 0, (x * PHONG).round() as c_int, (y * PHONG).round() as c_int, &mut a, &mut b) };
+        (a as f32, b as f32)
+    }
+    pub fn ra(&self, x: f32, y: f32) -> (f32, f32) {
+        let ((w, h), mut a, mut b) = (self.co(), 0, 0);
+        unsafe { (self.h.FPDF_PageToDevice)(self.p, 0, 0, w, h, 0, x as f64, y as f64, &mut a, &mut b) };
+        (a as f32 / PHONG, b as f32 / PHONG)
+    }
+    /// Đổi hộp trong PDF (trái, dưới, phải, trên) sang hộp hiển thị.
+    pub fn hop_ra(&self, l: f32, b: f32, r: f32, t: f32) -> Hop {
+        let (p, q) = (self.ra(l, b), self.ra(r, t));
+        [p.0.min(q.0), p.1.min(q.1), p.0.max(q.0), p.1.max(q.1)]
+    }
+    /// Ma trận đặt chữ nằm ngang trên màn hình, chân chữ trái ở (x, y), kéo ngang `sx` lần.
+    pub fn ma_tran_chu(&self, x: f32, y: f32, sx: f32) -> MaTran {
+        let (o, ph, tr) = (self.vao(x, y), self.vao(x + 10.0, y), self.vao(x, y - 10.0));
+        MaTran { a: (ph.0 - o.0) / 10.0 * sx, b: (ph.1 - o.1) / 10.0 * sx, c: (tr.0 - o.0) / 10.0, d: (tr.1 - o.1) / 10.0, e: o.0, f: o.1 }
+    }
+}
+
+extern "C" fn ghi_khoi(t: *mut GhiTep, d: *const c_void, n: c_ulong) -> c_int {
+    unsafe { (*(*t).ra).extend_from_slice(std::slice::from_raw_parts(d as *const u8, n as usize)) };
+    1
+}
+
+impl TaiLieu {
+    pub(crate) fn h(&self) -> &Ham {
+        self.pdf.h()
+    }
+
+    pub(crate) fn trang(&self, i: usize) -> Result<Trang<'_>> {
+        let h = self.h();
+        let p = unsafe { (h.FPDF_LoadPage)(self.doc, i as c_int) };
+        if p.is_null() {
+            bail!("Không mở được trang {}", i + 1);
+        }
+        Ok(unsafe { Trang { h, p, rong: (h.FPDF_GetPageWidthF)(p), cao: (h.FPDF_GetPageHeightF)(p) } })
+    }
+
+    pub fn so_trang(&self) -> usize {
+        let _g = self.pdf.giu();
+        unsafe { (self.h().FPDF_GetPageCount)(self.doc) as usize }
+    }
+
+    /// Cỡ trang hiển thị (rộng, cao), tính bằng điểm.
+    pub fn co_trang(&self, i: usize) -> Result<(f32, f32)> {
+        let _g = self.pdf.giu();
+        let t = self.trang(i)?;
+        Ok((t.rong, t.cao))
+    }
+
+    pub fn so_chu_ky(&self) -> usize {
+        let _g = self.pdf.giu();
+        unsafe { (self.h().FPDF_GetSignatureCount)(self.doc).max(0) as usize }
+    }
+
+    /// Vẽ trang ra điểm ảnh BGRA (32 bit, không khoảng đệm).
+    pub fn ve_bgra(&self, i: usize, w: u32, h: u32) -> Result<Vec<u8>> {
+        let _g = self.pdf.giu();
+        let t = self.trang(i)?;
+        let (w, h) = (w.max(1), h.max(1));
+        let mut d = vec![255u8; w as usize * h as usize * 4];
+        unsafe {
+            let f = self.h();
+            let b = (f.FPDFBitmap_CreateEx)(w as c_int, h as c_int, 3, d.as_mut_ptr() as P, w as c_int * 4);
+            if b.is_null() {
+                bail!("Không đủ bộ nhớ để vẽ trang");
+            }
+            // FPDF_ANNOT: vẽ cả ghi chú và ô nhập liệu có sẵn
+            (f.FPDF_RenderPageBitmap)(b, t.p, 0, 0, w as c_int, h as c_int, 0, 1);
+            (f.FPDFBitmap_Destroy)(b);
+        }
+        Ok(d)
+    }
+
+    pub fn ve_trang(&self, i: usize, dpi: f32) -> Result<RgbImage> {
+        let (w, h) = self.co_trang(i)?;
+        let (w, h) = ((w * dpi / 72.0).round() as u32, (h * dpi / 72.0).round() as u32);
+        let d = self.ve_bgra(i, w, h)?;
+        let r = d.chunks_exact(4).flat_map(|p| [p[2], p[1], p[0]]).collect();
+        RgbImage::from_raw(w.max(1), h.max(1), r).ok_or_else(|| anyhow!("Sai cỡ ảnh"))
+    }
+
+    /// Mọi chữ trên trang theo thứ tự trong file. Khoảng trắng do PDFium suy ra cũng có mặt.
+    pub fn ky_tu(&self, i: usize) -> Result<Vec<KyTu>> {
+        let _g = self.pdf.giu();
+        let t = self.trang(i)?;
+        let f = self.h();
+        let mut ra = vec![];
+        unsafe {
+            let tp = (f.FPDFText_LoadPage)(t.p);
+            if tp.is_null() {
+                return Ok(ra);
+            }
+            let n = (f.FPDFText_CountChars)(tp);
+            let mut truoc = 0u32;
+            for k in 0..n {
+                let mut u = (f.FPDFText_GetUnicode)(tp, k);
+                // Ghép cặp UTF-16
+                if (0xD800..0xDC00).contains(&u) {
+                    truoc = u;
+                    continue;
+                }
+                if (0xDC00..0xE000).contains(&u) && truoc != 0 {
+                    u = 0x10000 + ((truoc - 0xD800) << 10) + (u - 0xDC00);
+                }
+                truoc = 0;
+                let mut b = [0f32; 4]; // trái, trên, phải, dưới
+                (f.FPDFText_GetLooseCharBox)(tp, k, &mut b);
+                if let Some(c) = char::from_u32(u) {
+                    ra.push(KyTu { c, hop: t.hop_ra(b[0], b[3], b[2], b[1]) });
+                }
+            }
+            (f.FPDFText_ClosePage)(tp);
+        }
+        Ok(ra)
+    }
+
+    /// Các dòng, mỗi dòng gồm các từ.
+    pub fn dong_tu(&self, i: usize) -> Result<Vec<Vec<TuPdf>>> {
+        let mut dong: Vec<Vec<TuPdf>> = vec![vec![]];
+        let mut tu: Option<TuPdf> = None;
+        for k in self.ky_tu(i)? {
+            let trang = k.c.is_whitespace() || k.c == '\0';
+            let xuong = matches!(k.c, '\n' | '\r');
+            if !trang {
+                match &mut tu {
+                    // Cùng hàng và liền nhau
+                    Some(t) if k.hop[1] < t.hop[3] && k.hop[3] > t.hop[1] && k.hop[0] - t.hop[2] < (t.hop[3] - t.hop[1]) => {
+                        t.c.push(k.c);
+                        t.hop = [t.hop[0].min(k.hop[0]), t.hop[1].min(k.hop[1]), t.hop[2].max(k.hop[2]), t.hop[3].max(k.hop[3])];
+                    }
+                    _ => {
+                        if let Some(t) = tu.take() {
+                            dong.last_mut().unwrap().push(t);
+                        }
+                        tu = Some(TuPdf { c: k.c.to_string(), hop: k.hop });
+                    }
+                }
+                continue;
+            }
+            if let Some(t) = tu.take() {
+                dong.last_mut().unwrap().push(t);
+            }
+            if xuong && !dong.last().unwrap().is_empty() {
+                dong.push(vec![]);
+            }
+        }
+        if let Some(t) = tu {
+            dong.last_mut().unwrap().push(t);
+        }
+        dong.retain(|d| !d.is_empty());
+        Ok(dong)
+    }
+
+    /// Trang có lớp chữ dùng thẳng được không.
+    pub fn lop_chu(&self, i: usize) -> Result<LopChu> {
+        let _g = self.pdf.giu();
+        let t = self.trang(i)?;
+        let f = self.h();
+        let (mut chu, mut an, mut anh) = (0, 0, 0f32);
+        unsafe {
+            for k in 0..(f.FPDFPage_CountObjects)(t.p) {
+                let o = (f.FPDFPage_GetObject)(t.p, k);
+                match (f.FPDFPageObj_GetType)(o) {
+                    1 => {
+                        chu += 1;
+                        an += ((f.FPDFTextObj_GetTextRenderMode)(o) == 3) as i32;
+                    }
+                    3 => {
+                        let mut b = [0f32; 4];
+                        let [l, d, r, u] = &mut b;
+                        (f.FPDFPageObj_GetBounds)(o, l, d, r, u);
+                        anh += (b[2] - b[0]).max(0.0) * (b[3] - b[1]).max(0.0) / (t.rong * t.cao).max(1.0);
+                    }
+                    5 => chu += (f.FPDFFormObj_CountObjects)(o).min(1),
+                    _ => {}
+                }
+            }
+            if anh > 0.5 {
+                return Ok(if an > 0 { LopChu::Hong } else { LopChu::Khong });
+            }
+            if chu == 0 {
+                return Ok(LopChu::Khong);
+            }
+            if an * 2 > chu {
+                return Ok(LopChu::Hong);
+            }
+            let tp = (f.FPDFText_LoadPage)(t.p);
+            let n = (f.FPDFText_CountChars)(tp);
+            let (mut co, mut hong) = (0, 0);
+            for k in 0..n {
+                if (f.FPDFText_IsGenerated)(tp, k) == 1 {
+                    continue;
+                }
+                co += 1;
+                let u = (f.FPDFText_GetUnicode)(tp, k);
+                hong += ((f.FPDFText_HasUnicodeMapError)(tp, k) == 1 || u == 0xFFFD || (0xE000..0xF900).contains(&u) || (u < 32 && !matches!(u, 9 | 10 | 13))) as i32;
+            }
+            (f.FPDFText_ClosePage)(tp);
+            Ok(if co < 5 {
+                LopChu::Khong
+            } else if hong * 50 > co {
+                LopChu::Hong
+            } else {
+                LopChu::Tot
+            })
+        }
+    }
+
+    /// Ghi ra PDF. Luôn ghi lại toàn bộ, không nối thêm vào bản cũ.
+    pub fn thanh_byte(&self) -> Result<Vec<u8>> {
+        let _g = self.pdf.giu();
+        let mut ra: Vec<u8> = vec![];
+        let mut g = GhiTep { version: 1, ghi: ghi_khoi, ra: &mut ra };
+        if unsafe { (self.h().FPDF_SaveAsCopy)(self.doc, &mut g, 2) } == 0 {
+            bail!("PDFium không ghi được file");
+        }
+        Ok(ra)
+    }
+
+    /// Lưu ra `dich`. Từ chối ghi đè lên bất kỳ đường dẫn nào trong `cam`.
+    pub fn luu(&self, dich: &Path, cam: &[&Path]) -> Result<()> {
+        let that = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+        if cam.iter().any(|c| that(c) == that(dich)) {
+            bail!("Không ghi đè file gốc. Hãy chọn tên khác.");
+        }
+        let d = self.thanh_byte()?;
+        // Ghi ra file tạm rồi đổi tên, để mất điện giữa chừng không hỏng file đang có
+        let tam = dich.with_extension("pdf.tam");
+        std::fs::write(&tam, d).with_context(|| format!("Không ghi được vào {}", dich.display()))?;
+        std::fs::rename(&tam, dich).inspect_err(|_| {
+            let _ = std::fs::remove_file(&tam);
+        })?;
+        Ok(())
+    }
+
+    // ---- Quản lý trang ----
+
+    pub fn xoa_trang(&mut self, ds: &[usize]) -> Result<()> {
+        if ds.len() >= self.so_trang() {
+            bail!("Phải giữ lại ít nhất một trang");
+        }
+        let _g = self.pdf.giu();
+        let mut v = ds.to_vec();
+        v.sort_unstable();
+        v.dedup();
+        for i in v.into_iter().rev() {
+            unsafe { (self.h().FPDFPage_Delete)(self.doc, i as c_int) };
+        }
+        Ok(())
+    }
+
+    /// Xoay thêm `phan_tu` phần tư vòng theo chiều kim đồng hồ.
+    pub fn xoay_trang(&mut self, ds: &[usize], phan_tu: i32) -> Result<()> {
+        let _g = self.pdf.giu();
+        for &i in ds {
+            let t = self.trang(i)?;
+            unsafe { (self.h().FPDFPage_SetRotation)(t.p, ((self.h().FPDFPage_GetRotation)(t.p) + phan_tu).rem_euclid(4)) };
+        }
+        Ok(())
+    }
+
+    /// Đưa các trang `ds` tới trước vị trí `toi` (tính sau khi đã nhấc chúng ra).
+    pub fn chuyen_trang(&mut self, ds: &[usize], toi: usize) -> Result<()> {
+        let _g = self.pdf.giu();
+        let v: Vec<c_int> = ds.iter().map(|&i| i as c_int).collect();
+        if unsafe { (self.h().FPDF_MovePages)(self.doc, v.as_ptr(), v.len() as c_ulong, toi as c_int) } == 0 {
+            bail!("Không chuyển được trang");
+        }
+        Ok(())
+    }
+
+    /// Chèn các trang của tài liệu khác vào vị trí `tai`. `ds` rỗng nghĩa là mọi trang.
+    pub fn chen_trang(&mut self, nguon: &TaiLieu, ds: &[usize], tai: usize) -> Result<()> {
+        let _g = self.pdf.giu();
+        let v: Vec<c_int> = ds.iter().map(|&i| i as c_int).collect();
+        let p = if v.is_empty() { std::ptr::null() } else { v.as_ptr() };
+        if unsafe { (self.h().FPDF_ImportPagesByIndex)(self.doc, nguon.doc, p, v.len() as c_ulong, tai as c_int) } == 0 {
+            bail!("Không ghép được trang");
+        }
+        Ok(())
+    }
+
+    /// Tài liệu mới chỉ gồm các trang đã chọn.
+    pub fn tach(&self, ds: &[usize]) -> Result<TaiLieu> {
+        let mut m = self.pdf.moi();
+        m.chen_trang(self, ds, 0)?;
+        Ok(m)
+    }
+
+    pub(crate) fn sinh_noi_dung(&self, t: &Trang) -> Result<()> {
+        if unsafe { (self.h().FPDFPage_GenerateContent)(t.p) } == 0 {
+            bail!("PDFium không ghi được nội dung trang");
+        }
+        Ok(())
+    }
+}
+
+/// Chuỗi UTF-16 kết thúc bằng 0 cho PDFium.
+pub(crate) fn rong16(s: &str) -> Vec<u16> {
+    s.encode_utf16().chain([0]).collect()
+}
+
+pub(crate) fn rong() -> P {
+    null_mut()
 }
