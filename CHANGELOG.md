@@ -1,5 +1,15 @@
 # Thay đổi
 
+## 0.9.0 - 2026-12-24
+- Độ chính xác: nhận ≤ và ≥ từ ảnh, từ điển riêng, đánh dấu số liệu cần xác nhận. Bỏ kiểm âm tiết vì đo không có ích.
+- OCR nhanh hơn khoảng hai lần, chạy trên luồng riêng, hủy được.
+- Cửa sổ app: mở PDF và ảnh, soát từ nghi ngờ (F8, Enter), tìm có dấu, ảnh trang nhỏ (F4), hoàn tác.
+- Trang: ghép, tách, xoay, chuyển chỗ, xóa. Luôn lưu ra file mới.
+- Sửa: một dòng, cả đoạn, thêm chữ, thêm ảnh, che vùng.
+- Xuất Excel, Word, TXT, giữ bảng và dấu thập phân.
+- QC: trích thông tin lô có xác nhận, so kết quả với giới hạn.
+- Bản portable cho Windows.
+
 ## 0.1.0 - 2026-12-24
 - Lõi OCR: làm sạch ảnh, bỏ đường kẻ, tách con dấu, cắt dòng, hai engine đọc độc lập rồi ghép từng từ.
 - Đọc lượt ba và bỏ phiếu cho từ lệch; mọi từ lệch đều được đánh dấu để soát.

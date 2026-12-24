@@ -31,6 +31,8 @@ pub struct KhoiBang {
     /// Độ rộng từng cột, tính bằng điểm.
     pub rong: Vec<f32>,
     pub co_ke: bool,
+    /// Mép trái của bảng trên trang, tính bằng điểm.
+    pub trai: f32,
     pub o: Vec<OChu>,
 }
 
@@ -151,7 +153,7 @@ fn bang_khong_ke(hang: &[Vec<Manh>]) -> Option<KhoiBang> {
         }
     }
     let rong = (0..cot.len()).map(|c| cot.get(c + 1).map_or(cot[c].1, |n| n.0) - cot[c].0).collect();
-    Some(KhoiBang { hang: hang.len(), cot: cot.len(), rong, co_ke: false, o })
+    Some(KhoiBang { hang: hang.len(), cot: cot.len(), rong, co_ke: false, trai: cot[0].0, o })
 }
 
 /// Hàng tiêu đề nền đậm thường mất vạch dọc nên bị coi là một ô gộp. Nếu các mảnh chữ nằm gọn trong từng
@@ -203,7 +205,7 @@ pub fn bo_cuc(k: &KetQuaTrang) -> Vec<Khoi> {
                 }
             }
         }
-        ra.push((b.hop[1], Khoi::Bang(KhoiBang { hang: b.hang, cot: b.cot, rong, co_ke: true, o })));
+        ra.push((b.hop[1], Khoi::Bang(KhoiBang { hang: b.hang, cot: b.cot, rong, co_ke: true, trai: b.hop[0], o })));
     }
     let ngoai: Vec<&Tu> = k.tu.iter().filter(|w| w.o.is_none_or(|o| khung.contains(&o.0))).collect();
     let mut hang = hang_chu(&ngoai, doc);

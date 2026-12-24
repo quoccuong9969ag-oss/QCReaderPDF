@@ -4,28 +4,34 @@
 > chỉ cài đặt trên máy bản final". Không còn điểm dừng giữa các giai đoạn.
 > Bản lưu bền: `/mnt/project-files/qcfinereader/` (sao_luu, goi_goc, mau).
 
-## Điểm dừng (24/12/2026, 09:11 giờ Việt Nam)
+## Giai đoạn 2 đến 9 (v0.9.0, 24/12/2026)
 
-Dừng theo tin của Cường do điều phối chuyển lại. Chưa gắn tag v0.2.0 trở đi, chưa đưa lên GitHub, chưa cài trên Cuong-PC.
+Làm gộp nên chỉ gắn một tag v0.9.0. Sau lần dừng 09:11, Cường viết "làm tiếp" lúc 09:13.
 
-Đã viết xong và qua test tự động: sửa/ghép/tách/xoay PDF, sửa đoạn, nhận dạng bảng (50/50 bảng mẫu), xuất Excel/Word/TXT, tính năng QC, cửa sổ app, đóng gói portable.
+Đo đủ 200 trang mẫu bằng bản Windows (chạy dưới Wine, Tesseract 5.5.6), 38.245 từ:
 
-Số đo:
+| Chỉ tiêu | v0.1.0 (Linux) | v0.9.0 (Windows) | Mốc |
+| --- | --- | --- | --- |
+| Lỗi ký tự | 462 | 335 | |
+| Lỗi dấu | 36 | 35 | |
+| Từ sai | 404 | 293 | |
+| Từ sai không được đánh dấu | 10 (0,26/1.000) | 10 (0,26/1.000) | tối đa 1/1.000 |
+| Ô bảng sót không cảnh báo | 0 | 0 | 0 |
+| Từ bị đánh dấu | 3.317 | 3.311 | |
 
-- v0.1.0 trên đủ 200 trang mẫu: 38.245 từ, 462 lỗi ký tự, 0,26 từ sai lọt trên 1.000 từ, 0 ô bảng sót không cảnh báo.
-- Bản Windows chạy dưới Wine, Tesseract 5.5.6: thông báo lương 1 lỗi ký tự, 0 lỗi dấu, 0 từ sai lọt.
-- Hai nhân CPU trên cloud: trang 1 của thông báo từ 39,8 xuống 19,1 giây. Chưa đo trên máy đích.
-- Đo lại 200 trang bằng bản Windows: DỞ, mới 86 trang. Tổng 86 trang, 16533 từ, 75201 ký tự / Lỗi ký tự: 136, trong đó lỗi dấu: 17 / Từ sai: 129, không được đánh dấu: 6 (0.36/1.000 từ) / Từ bị đánh dấu: 1354; ô bảng sót không cảnh báo: 0
+- Thông báo lương: 1 lỗi ký tự, 0 lỗi dấu, 0 từ sai lọt. Bản chuẩn Cường chưa soát.
+- "Không mẫu nào kém hơn v0.1.0": so với bản đo trên Linux, 3 trang (t128, t140, t172) nhiều hơn 1 lỗi. Build v0.1.0 cho Windows rồi chạy trên cùng nền thì 3 trang này ra đúng số lỗi như v0.9.0, tức là do engine khác bản chứ không phải do mã mới. Cả 200 trang trên cùng nền Windows: v0.1.0 có 444 lỗi ký tự và 392 từ sai, v0.9.0 có 335 và 293; không trang nào kém hơn ở cả bốn số đo. ĐẠT.
+- Lượt đọc ba: có ích. Bỏ nó đi thì từ sai tăng từ 293 lên 1.116 (tính lại từ kết quả đã lưu).
+- Kiểm âm tiết: không bắt thêm từ sai nào trên 200 trang. Đã BỎ, đúng luật của kế hoạch.
+- Tốc độ trên cloud, 2 nhân: trang 1 của thông báo từ 39,8 xuống 19,1 giây. Chưa đo trên máy đích.
 
-Đã bấm thử trên cửa sổ (Wine): mở file, OCR, F8, Enter, cột ảnh trang, mở ô sửa một dòng.
+Lỗi tìm thấy khi bấm thử trên cửa sổ, đã sửa và có test:
 
-Việc dở, làm tiếp theo thứ tự:
+- Sửa một dòng làm mất giãn chữ của các dòng khác (PDFium ghi lại cả trang), và bỏ sót ký hiệu nhỏ như ®. Nay chỉ thay đúng phần đổi.
+- Che vùng chỉ xóa chữ OCR ẩn, chữ thật bên dưới vẫn tìm được. Nay xóa hẳn chữ nằm gọn trong vùng, báo nếu chỉ che được một phần. Ảnh quét bên dưới vẫn còn.
+- Bảng có tiêu đề nền tối bị mất hàng đầu; bảng sang trang không có tiêu đề bị "So giới hạn" bỏ qua mà không báo. Nay khớp cột theo vị trí trên giấy, không khớp được thì hiện dòng "Tự xem".
 
-1. Bấm thử nốt: ghi dòng sửa, sửa đoạn, thêm chữ/ảnh, che, trang, tìm, lưu, xuất, thông tin lô, so giới hạn.
-2. Chạy lại đủ 200 trang bằng bản mới nhất (đã thêm: cảnh báo trùng từ đã đọc thì đánh dấu từ), so từng trang với v0.1.0.
-3. Kiểm âm tiết chưa bắt thêm lỗi nào trên khoảng 75 trang mẫu: theo kế hoạch phải chứng minh có ích, không thì bỏ. Lượt ba cũng chưa có số đo riêng.
-4. Tên hàng của một COA thật chưa trích lại sau lần sửa cuối.
-5. Gắn tag, cập nhật CHANGELOG cho các giai đoạn 2-9, rồi giai đoạn 10.
+Chưa kiểm được trên cloud: tốc độ, RAM, mở app, giao diện trên Windows 10 thật.
 
 Ghi chú: Wine bị lỗi "free(): invalid pointer" vì biến môi trường của container; chạy bằng `env -i` thì được. PDFium gọi thẳng qua `libloading`, đã bỏ `pdfium-render`. Dùng `windows-sys` và GDI thay cho Direct2D để gọn hơn.
 

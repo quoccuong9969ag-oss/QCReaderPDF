@@ -1,67 +1,7 @@
-//! Kiểm chữ sau khi ghép: âm tiết tiếng Việt, số liệu cần xác nhận, từ điển riêng.
+//! Kiểm chữ sau khi ghép: số liệu cần xác nhận, từ điển riêng.
 //! Mọi hàm ở đây chỉ đánh dấu hoặc gợi ý, không hàm nào sửa chữ.
 use crate::{ghep::khac, KetQuaTrang};
 use std::{collections::BTreeSet, path::Path};
-
-const NGUYEN_AM: &str = "aàáảãạ ăằắẳẵặ âầấẩẫậ eèéẻẽẹ êềếểễệ iìíỉĩị oòóỏõọ ôồốổỗộ ơờớởỡợ uùúủũụ ưừứửữự yỳýỷỹỵ";
-const AM_DAU: [&str; 27] = [
-    "ngh", "ch", "gh", "gi", "kh", "ng", "nh", "ph", "qu", "th", "tr", "b", "c", "d", "đ", "g", "h", "k", "l", "m", "n", "p", "r", "s", "t", "v", "x",
-];
-const VAN: &str = " a ac ach ai am an ang anh ao ap at au ay ăc ăm ăn ăng ăp ăt âc âm ân âng âp ât âu ây e ec em en eng eo ep et ê êch êm ên ênh êp êt êu \
-    i ia ich iêc iêm iên iêng iêp iêt iêu im in inh ip it iu o oa oac oach oai oam oan oang oanh oao oap oat oay oăc oăm oăn oăng oăt oc oe oen oeo oet oi om on ong ooc oong op ot \
-    ô ôc ôi ôm ôn ông ôp ôt ơ ơi ơm ơn ơp ơt u ua uân uâng uât uây uc uê uêch uênh ui um un ung uôc uôi uôm uôn uông uôt uơ up ut uy uya uych uyên uyêt uynh uyt uyu \
-    ư ưa ưc ưi ưm ưn ưng ưt ưu ươc ươi ươm ươn ương ươp ươt ươu y yêm yên yêng yêt yêu yt ynh ych ";
-
-/// Bỏ thanh điệu của một chữ cái, giữ dấu mũ, móc. Trả về chữ và số thanh (0 ngang, 1 huyền, 2 sắc, 3 hỏi, 4 ngã, 5 nặng).
-fn tach_thanh(c: char) -> (char, usize) {
-    for n in NGUYEN_AM.split(' ') {
-        if let Some(k) = n.chars().position(|x| x == c) {
-            return (n.chars().next().unwrap(), k);
-        }
-    }
-    (c, 0)
-}
-
-/// Từ có chữ cái riêng của tiếng Việt mà không ghép được thành âm tiết hợp lệ.
-/// Từ không dấu bị bỏ qua, vì có thể là tiếng Anh hoặc viết tắt.
-pub fn am_tiet_sai(tu: &str) -> bool {
-    let s = tu.to_lowercase();
-    s.split(|c: char| !c.is_alphabetic()).filter(|p| !p.is_empty()).any(|p| {
-        let co_dau = p.chars().any(|c| c == 'đ' || tach_thanh(c).1 > 0 || "ăâêôơư".contains(c));
-        // Chữ viết tắt như "NVSX", "QĐ" không phải âm tiết
-        co_dau && p.chars().any(|c| "aăâeêioôơuưy".contains(tach_thanh(c).0)) && !am_tiet_dung(p)
-    })
-}
-
-fn am_tiet_dung(p: &str) -> bool {
-    let mut thanh = 0;
-    let mut goc = String::new();
-    for c in p.chars() {
-        let (g, t) = tach_thanh(c);
-        if t > 0 {
-            if thanh > 0 {
-                return false;
-            }
-            thanh = t;
-        }
-        goc.push(g);
-    }
-    let hop = |v: &str| {
-        let tac = ["c", "ch", "p", "t"].iter().any(|k| v.ends_with(k));
-        !v.is_empty() && VAN.contains(&format!(" {v} ")) && (!tac || matches!(thanh, 2 | 5))
-    };
-    if hop(&goc) {
-        return true;
-    }
-    AM_DAU.iter().filter_map(|a| goc.strip_prefix(a).map(|v| (*a, v))).any(|(a, v)| match a {
-        // "gì", "giếng", "giặt": chữ i vừa thuộc âm đầu vừa thuộc vần
-        "gi" => hop(v) || hop(&format!("i{v}")),
-        "qu" => hop(v) || hop(&format!("u{v}")),
-        "k" | "gh" | "ngh" => hop(v) && "eêiy".contains(v.chars().next().unwrap()),
-        "c" | "g" | "ng" => hop(v) && !"eêiy".contains(v.chars().next().unwrap()),
-        _ => hop(v),
-    })
-}
 
 /// Số lô, ngày, hàm lượng, kết quả kiểm nghiệm: luôn cần người xác nhận, kể cả khi hai engine khớp.
 pub fn la_so_lieu(tu: &str) -> bool {
@@ -136,27 +76,13 @@ pub fn kiem(k: &mut KetQuaTrang, td: &TuDien) {
     for w in &mut k.tu {
         w.so_lieu = la_so_lieu(&w.c);
         w.goi_y = td.goi_y(&w.c).map(String::from);
-        w.nghi |= w.goi_y.is_some() || (am_tiet_sai(&w.c) && !td.co(&w.c));
+        w.nghi |= w.goi_y.is_some();
     }
 }
 
 #[cfg(test)]
 mod kiem_thu {
     use super::*;
-
-    #[test]
-    fn am_tiet() {
-        let dung = "Thưởng lương nghỉ quyết giếng gì giặt khuỷu nguyễn đường yêu ý uống oái hoặc quý quốc tuyệt huỳnh ngoằn, (Tết) Đông 1.000đ khuếch thuở nghiêng ghế kỹ xoong giữ của suýt quýt thuế huấn quở ỷ ĐƯỢC";
-        for w in dung.split(' ').filter(|w| *w != "1.000đ") {
-            assert!(!am_tiet_sai(w), "{w}");
-        }
-        for w in ["thưởg", "ngíh", "cếu", "kặt", "đượcc", "thuởngg", "tàc", "ngoàa", "qiền", "lưong"] {
-            assert!(am_tiet_sai(w), "{w}");
-        }
-        for w in ["Certificate", "QĐ", "TB", "ppm", "HĐLĐ"] {
-            assert!(!am_tiet_sai(w), "{w}");
-        }
-    }
 
     #[test]
     fn so_lieu() {

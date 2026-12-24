@@ -1,6 +1,6 @@
 //! Tính năng QC: hiểu nhiều kiểu ngày, trích thông tin lô, so kết quả với giới hạn.
 //! Kết quả luôn kèm chữ gốc và luôn chờ người dùng xác nhận.
-use crate::bo_cuc::{bo_cuc, noi, Khoi};
+use crate::bo_cuc::{bo_cuc, noi, Khoi, KhoiBang};
 use anyhow::{Context, Result};
 use qcf_ocr::KetQuaTrang;
 use std::path::Path;
@@ -623,53 +623,84 @@ pub fn so_ket_qua(gh: &str, kq: &str) -> KetLuan {
 }
 
 pub fn kiem_gioi_han(trang: &[KetQuaTrang]) -> Vec<DongKiem> {
-    let mut ra = vec![];
-    // Cột của bảng gần nhất có tiêu đề: (độ rộng các cột, cột chỉ tiêu, giới hạn, giới hạn trên, kết quả)
-    let mut truoc: Option<(Vec<f32>, usize, usize, Option<usize>, usize)> = None;
-    for (tr, k) in trang.iter().enumerate() {
-        for b in bo_cuc(k) {
-            let Khoi::Bang(b) = b else { continue };
-            let o = |h: usize, c: usize| b.o.iter().find(|o| o.h0 <= h && h < o.h1 && o.c0 <= c && c < o.c1);
-            let chu = |h: usize, c: usize| o(h, c).map(|o| o.dong.iter().map(|d| noi(d)).collect::<Vec<_>>().join(" ")).unwrap_or_default();
-            let tim = |h: usize, ds: &[&str]| (0..b.cot).find(|&c| {
-                let t = chuan(&chu(h, c));
-                t.chars().count() < 60 && ds.iter().any(|d| t.contains(d))
-            });
-            // Hàng tiêu đề có thể không nằm ở đầu bảng
-            // Giới hạn nằm trong một cột, hoặc tách hai cột Minimum và Maximum
-            let tieu_de = (0..b.hang).find_map(|h| {
-                let k = tim(h, &["result", "kết quả"])?;
-                if let Some(g) = tim(h, &["specification", "tiêu chuẩn", "acceptance criteria", "limit", "giới hạn", "yêu cầu", "standard"]).filter(|g| *g != k) {
-                    return Some((h, g, None, k));
-                }
-                let (a, b) = (tim(h, &["minimum", "tối thiểu"])?, tim(h, &["maximum", "tối đa"])?);
-                (a != b && a != k && b != k).then_some((h, a, Some(b), k))
-            });
-            let (dau, cc, cg, ct, ck) = match (tieu_de, &truoc) {
-                (Some((h0, cg, ct, ck)), _) => {
-                    let cc = tim(h0, &["test", "chỉ tiêu", "parameter", "item", "phép thử", "characteristic"]).filter(|c| *c != cg && *c != ck).unwrap_or(0);
-                    truoc = Some((b.rong.clone(), cc, cg, ct, ck));
-                    (h0 + 1, cc, cg, ct, ck)
-                }
-                // Bảng sang trang không lặp lại tiêu đề: cùng số cột và cùng độ rộng cột
-                (None, Some((r, cc, cg, ct, ck))) if b.co_ke && r.len() == b.rong.len() && r.iter().zip(&b.rong).all(|(a, b)| (a - b).abs() < 6.0 + a * 0.05) => (0, *cc, *cg, *ct, *ck),
-                _ => continue,
-            };
-            for h in dau..b.hang {
-                let (mut g, q) = (chu(h, cg), chu(h, ck));
-                if let Some(ct) = ct {
-                    let tr = chu(h, ct);
-                    let so = |s: &str| s.trim().chars().next().is_some_and(|c| c.is_ascii_digit());
-                    let a = if so(&g) { format!("≥ {}", g.trim()) } else { g.trim().to_string() };
-                    let b = if so(&tr) { format!("≤ {}", tr.trim()) } else { tr.trim().to_string() };
-                    g = format!("{a} {b}").trim().to_string();
-                }
-                if g.trim().is_empty() && q.trim().is_empty() || o(h, cg).map(|o| (o.h0, o.c0)) == o(h, ck).map(|o| (o.h0, o.c0)) {
-                    continue;
-                }
-                let nghi = [Some(cg), ct, Some(ck)].iter().flatten().filter_map(|&c| o(h, c)).any(|o| o.dong.iter().flatten().any(|w| w.nghi));
-                ra.push(DongKiem { trang: tr, chi_tieu: chu(h, cc), ket_luan: so_ket_qua(&g, &q), gioi_han: g, ket_qua: q, nghi });
+    struct Cot {
+        chi_tieu: usize,
+        gioi_han: usize,
+        tren: Option<usize>,
+        ket_qua: usize,
+    }
+    let bang: Vec<(usize, KhoiBang)> = trang.iter().enumerate().flat_map(|(tr, k)| bo_cuc(k).into_iter().filter_map(move |b| if let Khoi::Bang(b) = b { Some((tr, b)) } else { None })).collect();
+    let o = |b: &KhoiBang, h: usize, c: usize| b.o.iter().position(|o| o.h0 <= h && h < o.h1 && o.c0 <= c && c < o.c1);
+    let chu = |b: &KhoiBang, h: usize, c: usize| o(b, h, c).map(|i| b.o[i].dong.iter().map(|d| noi(d)).collect::<Vec<_>>().join(" ")).unwrap_or_default();
+    // Hàng tiêu đề của từng bảng; có thể không nằm ở đầu bảng
+    let tieu_de = |b: &KhoiBang| {
+        let tim = |h: usize, ds: &[&str]| (0..b.cot).find(|&c| {
+            let t = chuan(&chu(b, h, c));
+            t.chars().count() < 60 && ds.iter().any(|d| t.contains(d))
+        });
+        // Giới hạn nằm trong một cột, hoặc tách hai cột Minimum và Maximum
+        let (h, gioi_han, tren, ket_qua) = (0..b.hang).find_map(|h| {
+            let k = tim(h, &["result", "kết quả"])?;
+            if let Some(g) = tim(h, &["specification", "tiêu chuẩn", "acceptance criteria", "limit", "giới hạn", "yêu cầu", "standard"]).filter(|g| *g != k) {
+                return Some((h, g, None, k));
             }
+            let (a, b) = (tim(h, &["minimum", "tối thiểu"])?, tim(h, &["maximum", "tối đa"])?);
+            (a != b && a != k && b != k).then_some((h, a, Some(b), k))
+        })?;
+        let chi_tieu = tim(h, &["test", "chỉ tiêu", "parameter", "item", "phép thử", "characteristic"]).filter(|c| *c != gioi_han && *c != ket_qua).unwrap_or(0);
+        Some((h + 1, Cot { chi_tieu, gioi_han, tren, ket_qua }))
+    };
+    let co: Vec<Option<(usize, Cot)>> = bang.iter().map(|b| tieu_de(&b.1)).collect();
+    if co.iter().all(Option::is_none) {
+        return vec![];
+    }
+    // Bảng sang trang không lặp lại tiêu đề: tìm cột nằm đúng chỗ đó trên giấy, theo bảng có tiêu đề gần nhất
+    let mep = |b: &KhoiBang, c: usize| {
+        let l = b.trai + b.rong[..c].iter().sum::<f32>();
+        (l, l + b.rong[c])
+    };
+    let theo = |i: usize| -> Option<(usize, Cot)> {
+        let b = &bang[i].1;
+        if !b.co_ke {
+            return None;
+        }
+        let (j, m) = (0..i).rev().chain(i + 1..bang.len()).find_map(|j| co[j].as_ref().filter(|_| bang[j].1.co_ke).map(|c| (j, &c.1)))?;
+        let tim = |c: usize| {
+            let (l, r) = mep(&bang[j].1, c);
+            (0..b.cot).find(|&c| {
+                let (a, b) = mep(b, c);
+                (a - l).abs() < 10.0 && (b - r).abs() < 10.0
+            })
+        };
+        let tren = match m.tren {
+            Some(c) => Some(tim(c)?),
+            None => None,
+        };
+        Some((0, Cot { chi_tieu: tim(m.chi_tieu).unwrap_or(0), gioi_han: tim(m.gioi_han)?, tren, ket_qua: tim(m.ket_qua)? }))
+    };
+    let mut ra = vec![];
+    for (i, (tr, b)) in bang.iter().enumerate() {
+        let ghep = if co[i].is_none() { theo(i) } else { None };
+        let Some((dau, c)) = co[i].as_ref().or(ghep.as_ref()) else {
+            if b.co_ke && b.cot >= 3 {
+                ra.push(DongKiem { trang: *tr, chi_tieu: format!("Bảng ở trang {}", tr + 1), gioi_han: String::new(), ket_qua: String::new(), ket_luan: KetLuan::KhongSo("không rõ cột giới hạn và cột kết quả"), nghi: true });
+            }
+            continue;
+        };
+        for h in *dau..b.hang {
+            let (mut g, q) = (chu(b, h, c.gioi_han), chu(b, h, c.ket_qua));
+            if let Some(t) = c.tren {
+                let tr = chu(b, h, t);
+                let so = |s: &str| s.trim().chars().next().is_some_and(|c| c.is_ascii_digit());
+                let a = if so(&g) { format!("≥ {}", g.trim()) } else { g.trim().to_string() };
+                let b = if so(&tr) { format!("≤ {}", tr.trim()) } else { tr.trim().to_string() };
+                g = format!("{a} {b}").trim().to_string();
+            }
+            if g.trim().is_empty() && q.trim().is_empty() || o(b, h, c.gioi_han) == o(b, h, c.ket_qua) {
+                continue;
+            }
+            let nghi = [Some(c.gioi_han), c.tren, Some(c.ket_qua)].iter().flatten().filter_map(|&c| o(b, h, c)).any(|i| b.o[i].dong.iter().flatten().any(|w| w.nghi));
+            ra.push(DongKiem { trang: *tr, chi_tieu: chu(b, h, c.chi_tieu), ket_luan: so_ket_qua(&g, &q), gioi_han: g, ket_qua: q, nghi });
         }
     }
     ra
@@ -781,6 +812,7 @@ mod kiem {
         let v: Vec<_> = kiem_gioi_han(&nguon).into_iter().map(|d| (d.trang, d.chi_tieu, d.ket_luan)).collect();
         assert_eq!(v, [(0, "pH".into(), KetLuan::Dat), (1, "Water".into(), KetLuan::Ngoai)]);
         // Bảng khác cỡ cột thì không được gán bừa
-        assert_eq!(kiem_gioi_han(&[dau, t(&[["Water", "NMT 5.0", "6.1"]], 150.0)]).len(), 1);
+        let v = kiem_gioi_han(&[dau, t(&[["Water", "NMT 5.0", "6.1"]], 150.0)]);
+        assert!(v.len() == 2 && v[1].chi_tieu == "Bảng ở trang 2" && matches!(v[1].ket_luan, KetLuan::KhongSo(_)), "{v:?}");
     }
 }
