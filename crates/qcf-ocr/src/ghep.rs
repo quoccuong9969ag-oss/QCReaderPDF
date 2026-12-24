@@ -117,7 +117,7 @@ pub fn ghep_dong(so: usize, d: &Dong, te: &[TuT], vi: &[TuV], kq: &mut KetQuaTra
     while k < cap.len() {
         if khop(&cap[k]) {
             let Cap::Hai(i, _) = cap[k] else { unreachable!() };
-            kq.tu.push(Tu { c: t[i].0.clone(), hop: hop_t(i), nghi: de_nham(&t[i].0) || co_khe(i) || co_vet(i), dong: so, doc: None });
+            kq.tu.push(Tu { c: t[i].0.clone(), hop: hop_t(i), nghi: de_nham(&t[i].0) || co_khe(i) || co_vet(i), dong: so, ..Default::default() });
             k += 1;
             continue;
         }
@@ -133,7 +133,7 @@ pub fn ghep_dong(so: usize, d: &Dong, te: &[TuT], vi: &[TuV], kq: &mut KetQuaTra
         if nt == nv {
             // Chỉ khác chỗ cách chữ: chữ không nghi ngờ, nhưng chỗ cách thì có
             for &i in &ti {
-                kq.tu.push(Tu { c: t[i].0.clone(), hop: hop_t(i), nghi: true, dong: so, doc: None });
+                kq.tu.push(Tu { c: t[i].0.clone(), hop: hop_t(i), nghi: true, dong: so, ..Default::default() });
             }
         } else {
             for c in &cap[k..e] {
@@ -141,11 +141,11 @@ pub fn ghep_dong(so: usize, d: &Dong, te: &[TuT], vi: &[TuV], kq: &mut KetQuaTra
                     Cap::Hai(i, j) => {
                         let (a, b) = (&t[i].0, &v[j].0);
                         let c = if la_ky_hieu(a) && la_ky_hieu(b) { a } else { b };
-                        kq.tu.push(Tu { c: c.clone(), hop: hop_t(i), nghi: true, dong: so, doc: Some((a.clone(), b.clone())) });
+                        kq.tu.push(Tu { c: c.clone(), hop: hop_t(i), nghi: true, dong: so, doc: Some((a.clone(), b.clone())), ..Default::default() });
                     }
-                    Cap::T(i) => kq.tu.push(Tu { c: t[i].0.clone(), hop: hop_t(i), nghi: true, dong: so, doc: Some((t[i].0.clone(), String::new())) }),
+                    Cap::T(i) => kq.tu.push(Tu { c: t[i].0.clone(), hop: hop_t(i), nghi: true, dong: so, doc: Some((t[i].0.clone(), String::new())), ..Default::default() }),
                     // Chữ để trống: lượt ba quyết định giữ hay bỏ
-                    Cap::V(j) => kq.tu.push(Tu { c: String::new(), hop: hop_v(j), nghi: true, dong: so, doc: Some((String::new(), v[j].0.clone())) }),
+                    Cap::V(j) => kq.tu.push(Tu { c: String::new(), hop: hop_v(j), nghi: true, dong: so, doc: Some((String::new(), v[j].0.clone())), ..Default::default() }),
                 }
             }
         }
@@ -187,6 +187,33 @@ pub fn cat_tu(d: &Dong, hop: &crate::Hop) -> Option<GrayImage> {
         p.0[0] = (((p.0[0] as f32 - den) / (trang - 12.0 - den)).clamp(0.0, 1.0) * 255.0) as u8;
     }
     Some(r)
+}
+
+/// Hai engine đều không đọc được ≤ và ≥, chỉ trả về < và >. Nhìn thẳng vào ảnh: có vạch ngang riêng dưới mũi nhọn thì sửa lại.
+pub fn bang_hoac(d: &Dong, w: &Tu) -> Option<String> {
+    let dau = w.c.chars().next().filter(|c| matches!(c, '<' | '>'))?;
+    let a = cat_tu(d, &w.hop)?;
+    if !co_vach_duoi(&a) {
+        return None;
+    }
+    Some(format!("{}{}", if dau == '<' { '≤' } else { '≥' }, &w.c[1..]))
+}
+
+/// Ký hiệu đầu tiên trong ảnh có một vạch ngang nằm dưới, trải gần hết bề ngang.
+fn co_vach_duoi(a: &GrayImage) -> bool {
+    let muc = |x: u32, y: u32| a.get_pixel(x, y).0[0] < 128;
+    let cot = |x: u32| (0..a.height()).any(|y| muc(x, y));
+    let Some(x0) = (0..a.width()).find(|&x| cot(x)) else { return false };
+    let x1 = (x0..a.width()).find(|&x| !cot(x)).unwrap_or(a.width());
+    let hang: Vec<u32> = (0..a.height()).map(|y| (x0..x1).filter(|&x| muc(x, y)).count() as u32).collect();
+    let (Some(y0), Some(y1)) = (hang.iter().position(|&n| n > 0), hang.iter().rposition(|&n| n > 0)) else { return false };
+    let (rong, cao) = (x1 - x0, y1 - y0 + 1);
+    // Ký hiệu dính vào chữ kế bên thì không kết luận
+    if rong < 6 || rong as usize > cao * 3 / 2 {
+        return false;
+    }
+    let vach = (y0 + cao * 3 / 4..=y1).filter(|&y| hang[y] * 10 >= rong * 8).count();
+    vach >= 1 && !(y0..y0 + cao * 5 / 8).any(|y| hang[y] * 10 >= rong * 8)
 }
 
 /// Các biến thể ảnh của một từ cho VietOCR đọc lại: thêm lề, và làm nhòe nhẹ để bớt răng cưa.
@@ -295,6 +322,24 @@ mod kiem {
         assert_eq!(bo_phieu(["•", ""], &["-", ""]).as_deref(), Some("•"));
         assert_eq!(bo_phieu(["nhận.", "nhận."], &["nhận", "nhận", "nhận"]).as_deref(), Some("nhận."));
         assert_eq!(bo_phieu(["<67.2%", "<67.2%"], &["567.2%", "567.2%"]).as_deref(), Some("<67.2%"));
+    }
+
+    #[test]
+    fn nhan_ra_dau_bang_hoac() {
+        let ve = |vach: bool| {
+            let mut a = GrayImage::from_pixel(40, 40, image::Luma([255]));
+            for i in 0..16u32 {
+                for d in 0..3 {
+                    a.put_pixel(20 - i, 4 + i / 2 + d, image::Luma([0]));
+                    a.put_pixel(5 + i, 11 + i / 2 + d, image::Luma([0]));
+                    if vach {
+                        a.put_pixel(5 + i, 25 + d, image::Luma([0]));
+                    }
+                }
+            }
+            a
+        };
+        assert!(co_vach_duoi(&ve(true)) && !co_vach_duoi(&ve(false)));
     }
 
     #[test]

@@ -1,9 +1,11 @@
 //! OCR một trang: hai engine đọc độc lập, ghép từng từ, đánh dấu chỗ lệch.
 use anyhow::Result;
 use image::RgbImage;
+use qcf_image::Bang;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
+pub mod chu;
 pub mod ghep;
 pub mod tesseract;
 pub mod vietocr;
@@ -24,6 +26,15 @@ pub struct Tu {
     /// Cách đọc của Tesseract và VietOCR, chỉ có khi hai bên lệch nhau.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub doc: Option<(String, String)>,
+    /// Số lô, ngày, hàm lượng, kết quả: cần xác nhận dù hai engine khớp.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub so_lieu: bool,
+    /// Từ gần giống trong từ điển riêng.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub goi_y: Option<String>,
+    /// Bảng và ô chứa từ này.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub o: Option<(usize, usize)>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -32,6 +43,29 @@ pub struct KetQuaTrang {
     /// Vùng có mực mà không đọc được, hoặc chỗ đã bỏ từ.
     #[serde(default)]
     pub canh_bao: Vec<Hop>,
+    #[serde(default)]
+    pub bang: Vec<Bang>,
+    /// Góc nghiêng của trang quét, độ.
+    #[serde(default)]
+    pub goc: f32,
+}
+
+impl KetQuaTrang {
+    /// Ghi vào mỗi từ ô bảng chứa nó. Hộp của từ và của bảng phải cùng hệ tọa độ.
+    pub fn gan_o(&mut self) {
+        for w in &mut self.tu {
+            let (x, y) = ((w.hop[0] + w.hop[2]) / 2.0, (w.hop[1] + w.hop[3]) / 2.0);
+            w.o = self.bang.iter().enumerate().find_map(|(i, b)| Some((i, b.tim_o(x, y)?)));
+        }
+    }
+
+    /// Đổi đơn vị mọi tọa độ, ví dụ từ điểm ảnh sang điểm in.
+    pub fn doi_ti_le(&mut self, k: f32) {
+        let bang = self.bang.iter_mut().flat_map(|b| std::iter::once(&mut b.hop).chain(b.o.iter_mut().map(|o| &mut o.hop)));
+        for h in self.tu.iter_mut().map(|w| &mut w.hop).chain(self.canh_bao.iter_mut()).chain(bang) {
+            *h = h.map(|v| v * k);
+        }
+    }
 }
 
 /// Vị trí các công cụ đi kèm.
@@ -71,12 +105,13 @@ pub struct MayDoc {
     pub cong_cu: CongCu,
     viet: vietocr::VietOcr,
     pub luong: usize,
+    pub tu_dien: chu::TuDien,
 }
 
 impl MayDoc {
     pub fn moi(cong_cu: CongCu, luong: usize) -> Result<Self> {
         let viet = vietocr::VietOcr::nap(&cong_cu, luong)?;
-        Ok(Self { cong_cu, viet, luong })
+        Ok(Self { cong_cu, viet, luong, tu_dien: Default::default() })
     }
 
     pub fn doc_trang(&mut self, anh: &RgbImage, dpi: f32) -> Result<KetQuaTrang> {
@@ -93,14 +128,27 @@ impl MayDoc {
             ghep::ghep_dong(i, d, &te[i], &vi[i], &mut kq);
         }
         self.luot_ba(&dong, &mut kq)?;
+        for w in &mut kq.tu {
+            if let Some(c) = ghep::bang_hoac(&dong[w.dong], w) {
+                w.c = c;
+                w.nghi = true;
+            }
+        }
         for (i, d) in dong.iter().enumerate() {
             if d.muc >= 60 && !kq.tu.iter().any(|w| w.dong == i) {
                 kq.canh_bao.push(d.o.map(|v| v as f32));
             }
         }
+        chu::kiem(&mut kq, &self.tu_dien);
         kq.canh_bao.extend(t.vung_do.iter().map(|o| o.map(|v| v as f32)));
+        kq.goc = t.goc;
+        kq.bang = t.bang();
+        kq.gan_o();
         for w in &mut kq.tu {
             w.hop = t.ve_goc(w.hop);
+        }
+        for h in kq.bang.iter_mut().flat_map(|b| std::iter::once(&mut b.hop).chain(b.o.iter_mut().map(|o| &mut o.hop))) {
+            *h = t.ve_goc(*h);
         }
         for c in &mut kq.canh_bao {
             *c = t.ve_goc(*c);

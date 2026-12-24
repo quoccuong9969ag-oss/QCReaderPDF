@@ -22,6 +22,9 @@ enum Viec {
         /// Thư mục kết quả OCR
         #[arg(long)]
         ket_qua: PathBuf,
+        /// Chạy lại luật kiểm âm tiết trên kết quả đã lưu
+        #[arg(long)]
+        am_tiet: bool,
     },
     /// Chấm một kết quả OCR nhiều trang theo bản chữ chuẩn không có tọa độ, mỗi dòng một dòng chuẩn
     BenchDong {
@@ -54,7 +57,7 @@ fn doc<T: serde::de::DeserializeOwned>(p: &Path) -> Result<T> {
 
 fn main() -> Result<()> {
     match Lenh::parse().viec {
-        Viec::Bench { chuan, ket_qua } => bench(chuan, ket_qua),
+        Viec::Bench { chuan, ket_qua, am_tiet } => bench(chuan, ket_qua, am_tiet),
         Viec::BenchDong { chuan, ket_qua } => bench_dong(chuan, ket_qua),
         Viec::Ocr { tep, ra, dpi, luong, anh } => ocr(tep, ra, dpi, luong, anh),
     }
@@ -139,7 +142,7 @@ fn ve_ket_qua(mut im: image::RgbImage, k: &qcf_ocr::KetQuaTrang) -> image::RgbIm
     im
 }
 
-fn bench(chuan: PathBuf, ket_qua: PathBuf) -> Result<()> {
+fn bench(chuan: PathBuf, ket_qua: PathBuf, am_tiet: bool) -> Result<()> {
     let mut ten: Vec<PathBuf> = fs::read_dir(&ket_qua)?.filter_map(|e| Some(e.ok()?.path())).filter(|p| p.extension().is_some_and(|e| e == "json")).collect();
     ten.sort();
     if ten.is_empty() {
@@ -147,7 +150,11 @@ fn bench(chuan: PathBuf, ket_qua: PathBuf) -> Result<()> {
     }
     let mut tong = cham::Diem::default();
     for p in &ten {
-        let d = cham::cham(&doc(&chuan.join(p.file_name().unwrap()))?, &doc(p)?);
+        let mut k: qcf_ocr::KetQuaTrang = doc(p)?;
+        if am_tiet {
+            qcf_ocr::chu::kiem(&mut k, &Default::default());
+        }
+        let d = cham::cham(&doc(&chuan.join(p.file_name().unwrap()))?, &k);
         println!("{}: {} lỗi ({} dấu), {} từ sai, {} lọt", p.file_stem().unwrap().to_string_lossy(), d.loi, d.loi_dau, d.tu_sai, d.tu_sai_lot);
         tong.cong(d);
     }

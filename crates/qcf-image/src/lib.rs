@@ -2,7 +2,9 @@
 use image::{imageops, GrayImage, Luma, RgbImage};
 use imageproc::geometric_transformations::{warp, Border, Interpolation, Projection};
 
+pub mod bang;
 pub mod dong;
+pub use bang::{Bang, OBang};
 pub use dong::{cat_dong, Dong};
 
 /// [x0, y0, x1, y1], x1 và y1 không thuộc hộp.
@@ -42,6 +44,10 @@ pub struct TrangSach {
 }
 
 impl TrangSach {
+    pub fn bang(&self) -> Vec<Bang> {
+        bang::dung_bang(&self.ke_dung, &self.ke_ngang)
+    }
+
     /// Đổi hộp trên ảnh sạch về hộp trên ảnh gốc.
     pub fn ve_goc(&self, o: [f32; 4]) -> [f32; 4] {
         let (cx, cy) = self.nguoc * ((o[0] + o[2]) / 2.0, (o[1] + o[3]) / 2.0);
