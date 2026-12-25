@@ -40,7 +40,7 @@ Giao diện (Wine): chuyển từ điển từ tên cũ, OCR, lưu, mở lại f
 
 Kết luận: giữ nguyên cả hai. Đường còn lại là chạy VietOCR trên GPU tích hợp, chưa thử được trên cloud.
 
-Chưa đo trên máy đích.
+Đã cài trên Cuong-PC ngày 25/12/2026 (66/66 file khớp mã, mở được cửa sổ) và đăng Release v1.2.0. Chưa chạy OCR hay đo tốc độ trên máy này.
 
 ## v1.1.1: sửa lỗi tìm thấy khi test v1.1.0 trên máy đích (24/12/2026)
 
