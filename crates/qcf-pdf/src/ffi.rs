@@ -21,6 +21,14 @@ pub struct GhiTep {
     pub ra: *mut Vec<u8>,
 }
 
+/// Nguồn dữ liệu trong bộ nhớ cho PDFium đọc ảnh JPEG.
+#[repr(C)]
+pub struct DocTep {
+    pub dai: c_ulong,
+    pub doc: extern "C" fn(*mut c_void, c_ulong, *mut u8, c_ulong) -> c_int,
+    pub nguon: *const Vec<u8>,
+}
+
 macro_rules! ham {
     ($($ten:ident($($k:ty),*) $(-> $r:ty)?;)*) => {
         pub struct Ham { $(pub $ten: unsafe extern "system" fn($($k),*) $(-> $r)?,)* _tv: libloading::Library }
@@ -49,10 +57,16 @@ ham! {
     FPDF_PageToDevice(P, c_int, c_int, c_int, c_int, c_int, f64, f64, *mut c_int, *mut c_int) -> c_int;
     FPDF_SaveAsCopy(P, *mut GhiTep, c_ulong) -> c_int;
     FPDF_ImportPagesByIndex(P, P, *const c_int, c_ulong, c_int) -> c_int;
+    FPDF_ImportNPagesToOne(P, f32, f32, usize, usize) -> P;
     FPDF_MovePages(P, *const c_int, c_ulong, c_int) -> c_int;
     FPDF_GetSignatureCount(P) -> c_int;
     FPDFPage_New(P, c_int, f64, f64) -> P;
     FPDFPage_Delete(P, c_int);
+    FPDFPage_Flatten(P, c_int) -> c_int;
+    FPDFPage_GetAnnotCount(P) -> c_int;
+    FPDFPage_GetAnnot(P, c_int) -> P;
+    FPDFPage_CloseAnnot(P);
+    FPDFAnnot_GetSubtype(P) -> c_int;
     FPDFPage_GetRotation(P) -> c_int;
     FPDFPage_SetRotation(P, c_int);
     FPDFPage_GenerateContent(P) -> c_int;
@@ -92,6 +106,7 @@ ham! {
     FPDFPath_SetDrawMode(P, c_int, c_int) -> c_int;
     FPDFPageObj_NewImageObj(P) -> P;
     FPDFImageObj_SetBitmap(*mut P, c_int, P, P) -> c_int;
+    FPDFImageObj_LoadJpegFileInline(*mut P, c_int, P, *mut DocTep) -> c_int;
     FPDFFormObj_CountObjects(P) -> c_int;
     FPDFText_LoadFont(P, *const u8, u32, c_int, c_int) -> P;
     FPDFFont_Close(P);

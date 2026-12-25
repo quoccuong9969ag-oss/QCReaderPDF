@@ -4,12 +4,13 @@
 //! không giữ tham chiếu tới `App` qua lời gọi hộp thoại mà lấy lại sau đó.
 use crate::doc_nen::{DocNen, Tin, Viec};
 use crate::loi::{la_anh, CheDo, Loi};
-use qcf_export::qc;
+use crate::viec_phu::{TinPhu, ViecPhu};
+use qcf_export::{qc, so_sanh::KetQuaSo, tim::{Kim, Thay, TongKet}};
 use std::{cell::Cell, ffi::OsStr, os::windows::ffi::{OsStrExt, OsStringExt}, path::{Path, PathBuf}, ptr::{null, null_mut}};
 use windows_sys::Win32::{
     Foundation::*,
     Graphics::Gdi::*,
-    System::{DataExchange::*, LibraryLoader::GetModuleHandleW, Memory::*},
+    System::{Com::{CoInitializeEx, CoTaskMemFree, COINIT_APARTMENTTHREADED}, DataExchange::*, LibraryLoader::GetModuleHandleW, Memory::*},
     UI::{
         Controls::{Dialogs::*, *},
         HiDpi::*,
@@ -23,11 +24,14 @@ use windows_sys::Win32::{
 const SS_NOPREFIX: u32 = 0x80;
 const SS_CENTERIMAGE: u32 = 0x200;
 const SS_LEFTNOWORDWRAP: u32 = 0xC;
+const SS_PATHELLIPSIS: u32 = 0x8000;
 const MK_SHIFT: usize = 4;
 const MK_CONTROL: usize = 8;
 
 const TIN_OCR: u32 = WM_APP + 1;
 const TIN_MO: u32 = WM_APP + 2;
+const TIN_PHU: u32 = WM_APP + 3;
+const TIN_KQ_TIM: u32 = WM_APP + 4;
 
 // Số hiệu lệnh
 const MO: usize = 100;
@@ -36,13 +40,15 @@ const SUA: usize = 102;
 const TRANG: usize = 103;
 const XUAT: usize = 104;
 const OCR: usize = 105;
-const TIM: usize = 106;
+const CONG_CU: usize = 106;
+const TIM: usize = 107;
 const SUA_DONG: usize = 120;
 const SUA_DOAN: usize = 121;
 const THEM_CHU: usize = 122;
 const THEM_ANH: usize = 123;
 const CHE: usize = 124;
 const HOAN_TAC: usize = 125;
+const XOA_VUNG: usize = 126;
 const GHEP: usize = 130;
 const TACH: usize = 131;
 const XOAY_P: usize = 132;
@@ -56,6 +62,8 @@ const X_WORD: usize = 141;
 const X_TXT: usize = 142;
 const X_LO: usize = 143;
 const X_KIEM: usize = 144;
+const TIM_NHIEU: usize = 160;
+const SO_SANH: usize = 161;
 const CHEP: usize = 150;
 const OCR_LAI: usize = 151;
 const TU_DIEN: usize = 152;
@@ -72,6 +80,13 @@ const L_O: usize = 220; // ..224
 const L_C: usize = 230; // ..234
 const L_GHI: usize = 240;
 const DS_TRANG: usize = 260;
+// Khung tìm trong nhiều file
+const T_MUC: usize = 270;
+const T_CHU: usize = 271;
+const T_TIM: usize = 272;
+const T_DS: usize = 273;
+/// Danh sách dài hơn thì người dùng cũng không đọc hết, chỉ làm app chậm.
+const T_TOI_DA: usize = 5000;
 
 #[derive(Clone, Copy, PartialEq)]
 enum Khung {
@@ -79,6 +94,7 @@ enum Khung {
     Soat,
     Lo,
     Kiem,
+    Tim,
 }
 
 struct App {
@@ -96,6 +112,13 @@ struct App {
     lo: Vec<HWND>,
     kiem: HWND,
     kiem_nhan: HWND,
+    phu: ViecPhu,
+    /// Khung tìm nhiều file: nhãn thư mục, nút chọn, ô chữ, nút tìm, nhãn kết quả, danh sách.
+    tn: Vec<HWND>,
+    tn_goc: Option<PathBuf>,
+    tn_chu: String,
+    tn_kq: Vec<Thay>,
+    so_voi: PathBuf,
     font: HFONT,
     dpi: i32,
     kieu_khung: Khung,
@@ -203,6 +226,21 @@ fn chon_luu(ten: &str, loc: &[(&str, &str)], duoi: &str) -> Option<PathBuf> {
     (unsafe { GetSaveFileNameW(&mut o) } != 0).then(|| chuoi(&b).into())
 }
 
+fn chon_thu_muc() -> Option<PathBuf> {
+    let t = w("Chọn thư mục chứa các file PDF cần tìm");
+    let mut b = [0u16; 32768];
+    unsafe {
+        let o = BROWSEINFOW { hwndOwner: app().map_or(null_mut(), |a| a.chinh), lpszTitle: t.as_ptr(), ulFlags: BIF_RETURNONLYFSDIRS | BIF_NEWDIALOGSTYLE | BIF_NONEWFOLDERBUTTON, ..std::mem::zeroed() };
+        let id = SHBrowseForFolderW(&o);
+        if id.is_null() {
+            return None;
+        }
+        let co = SHGetPathFromIDListEx(id, b.as_mut_ptr(), b.len() as u32, 0);
+        CoTaskMemFree(id as _);
+        (co != 0).then(|| chuoi(&b).into())
+    }
+}
+
 const LOC_MO: &[(&str, &str)] = &[("PDF và ảnh quét", "*.pdf;*.png;*.jpg;*.jpeg;*.tif;*.tiff;*.bmp"), ("Mọi file", "*.*")];
 const LOC_PDF: &[(&str, &str)] = &[("PDF", "*.pdf")];
 const LOC_ANH: &[(&str, &str)] = &[("Ảnh", "*.png;*.jpg;*.jpeg;*.tif;*.tiff;*.bmp")];
@@ -214,6 +252,8 @@ pub fn chay() {
         SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         let ic = INITCOMMONCONTROLSEX { dwSize: 8, dwICC: ICC_LISTVIEW_CLASSES | ICC_BAR_CLASSES | ICC_STANDARD_CLASSES };
         InitCommonControlsEx(&ic);
+        // Hộp chọn thư mục kiểu mới cần COM
+        CoInitializeEx(null(), COINIT_APARTMENTTHREADED as u32);
         let icon = LoadIconW(instance(), 1 as _);
         let lop = |ten: &str, p: WNDPROC, nen: HBRUSH, kieu: u32| {
             let t = w(ten);
@@ -240,7 +280,11 @@ pub fn chay() {
         let ocr = DocNen::moi(pdf.clone(), cc, move || {
             PostMessageW(bao as HWND, TIN_OCR, 0, 0);
         });
+        let phu = ViecPhu::moi(move || {
+            PostMessageW(bao as HWND, TIN_PHU, 0, 0);
+        });
         let a = Box::new(App {
+            phu, tn: vec![], tn_goc: None, tn_chu: String::new(), tn_kq: vec![], so_voi: PathBuf::new(),
             l: Loi::moi(pdf, crate::loi::noi_tu_dien(std::env::var_os("APPDATA").map(PathBuf::from), &canh)), ocr, chinh, xem: null_mut(), khung: null_mut(), ds: null_mut(), tim: null_mut(), trang_thai: null_mut(), nut: vec![], sua: null_mut(),
             soat: vec![], lo: vec![], kiem: null_mut(), kiem_nhan: null_mut(), font: null_mut(), dpi, kieu_khung: Khung::An, hien_cot: false, lo_tt: None, da_luu: None, keo: None, anh_nho: vec![],
             loi_nhan: "Bấm Mở hoặc kéo file PDF vào cửa sổ".into(),
@@ -278,7 +322,7 @@ impl App {
     fn dung_con(&mut self) {
         let c = self.chinh;
         let nut = (BS_PUSHBUTTON as u32) | WS_VISIBLE | WS_TABSTOP;
-        for (t, id) in [("&Mở", MO), ("&Lưu", LUU), ("&Sửa ▾", SUA), ("&Trang ▾", TRANG), ("&Xuất ▾", XUAT), ("&OCR", OCR)] {
+        for (t, id) in [("&Mở", MO), ("&Lưu", LUU), ("&Sửa ▾", SUA), ("&Trang ▾", TRANG), ("&Xuất ▾", XUAT), ("&OCR", OCR), ("&Công cụ ▾", CONG_CU)] {
             let h = self.tao("BUTTON", t, nut, 0, c, id);
             self.nut.push(h);
         }
@@ -311,12 +355,36 @@ impl App {
         self.lo.push(self.tao("BUTTON", "Ghi ra Excel…", WS_TABSTOP, 0, k, L_GHI));
         self.kiem_nhan = self.tao("STATIC", "", nhan, 0, k, 0);
         self.kiem = self.tao("SysListView32", "", WS_TABSTOP | WS_BORDER | LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS, 0, k, 0);
+        self.dat_cot(self.kiem, &[("Kết luận", 90), ("Chỉ tiêu", 90), ("Giới hạn", 90), ("Kết quả", 70)]);
+        self.tn = vec![
+            self.tao("STATIC", "Chưa chọn thư mục", nhan | SS_PATHELLIPSIS, 0, k, 0),
+            self.tao("BUTTON", "Chọn thư mục…", WS_TABSTOP, 0, k, T_MUC),
+            self.tao("EDIT", "", WS_TABSTOP | ES_AUTOHSCROLL as u32, WS_EX_CLIENTEDGE, k, T_CHU),
+            self.tao("BUTTON", "Tìm", WS_TABSTOP, 0, k, T_TIM),
+            self.tao("STATIC", "", nhan, 0, k, 0),
+            self.tao("SysListView32", "", WS_TABSTOP | WS_BORDER | LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS, 0, k, T_DS),
+        ];
+        unsafe { SendMessageW(self.tn[2], EM_SETCUEBANNER, 1, w("Chữ cần tìm, ví dụ số lô").as_ptr() as LPARAM) };
+        self.dat_cot(self.tn[5], &[("File", 130), ("Trang", 44), ("Đoạn chữ", 400)]);
+    }
+
+    fn dat_cot(&self, h: HWND, ds: &[(&str, i32)]) {
         unsafe {
-            SendMessageW(self.kiem, LVM_SETEXTENDEDLISTVIEWSTYLE, 0, (LVS_EX_FULLROWSELECT | LVS_EX_GRIDLINES | LVS_EX_LABELTIP) as LPARAM);
-            for (i, t) in ["Kết luận", "Chỉ tiêu", "Giới hạn", "Kết quả"].iter().enumerate() {
+            SendMessageW(h, LVM_SETEXTENDEDLISTVIEWSTYLE, 0, (LVS_EX_FULLROWSELECT | LVS_EX_GRIDLINES | LVS_EX_LABELTIP) as LPARAM);
+            for (i, (t, rong)) in ds.iter().enumerate() {
                 let mut t = w(t);
-                let c = LVCOLUMNW { mask: LVCF_TEXT | LVCF_WIDTH | LVCF_SUBITEM, cx: self.px([90, 90, 90, 70][i]), pszText: t.as_mut_ptr(), iSubItem: i as i32, ..std::mem::zeroed() };
-                SendMessageW(self.kiem, LVM_INSERTCOLUMNW, i, &c as *const _ as LPARAM);
+                let c = LVCOLUMNW { mask: LVCF_TEXT | LVCF_WIDTH | LVCF_SUBITEM, cx: self.px(*rong), pszText: t.as_mut_ptr(), iSubItem: i as i32, ..std::mem::zeroed() };
+                SendMessageW(h, LVM_INSERTCOLUMNW, i, &c as *const _ as LPARAM);
+            }
+        }
+    }
+
+    fn them_hang(&self, h: HWND, n: usize, o: &[&str]) {
+        for (c, s) in o.iter().enumerate() {
+            let mut t = w(s);
+            unsafe {
+                let it = LVITEMW { mask: LVIF_TEXT, iItem: n as i32, iSubItem: c as i32, pszText: t.as_mut_ptr(), ..std::mem::zeroed() };
+                SendMessageW(h, if c == 0 { LVM_INSERTITEMW } else { LVM_SETITEMW }, 0, &it as *const _ as LPARAM);
             }
         }
     }
@@ -330,7 +398,7 @@ impl App {
             let t = w("Segoe UI");
             f.lfFaceName[..t.len()].copy_from_slice(&t);
             let cu = std::mem::replace(&mut self.font, CreateFontIndirectW(&f));
-            let ds = self.nut.iter().chain(&self.soat).chain(&self.lo).chain([&self.tim, &self.trang_thai, &self.kiem, &self.kiem_nhan, &self.ds]);
+            let ds = self.nut.iter().chain(&self.soat).chain(&self.lo).chain(&self.tn).chain([&self.tim, &self.trang_thai, &self.kiem, &self.kiem_nhan, &self.ds]);
             for h in ds {
                 SendMessageW(*h, WM_SETFONT, self.font as WPARAM, 1);
             }
@@ -349,7 +417,7 @@ impl App {
         let p = |n| self.px(n);
         let dat = |h: HWND, x: i32, y: i32, w: i32, c: i32| unsafe { MoveWindow(h, x, y, w.max(0), c.max(0), 1) };
         let mut x = p(6);
-        for (h, w) in self.nut.iter().zip([60, 60, 66, 76, 70, 60]) {
+        for (h, w) in self.nut.iter().zip([60, 60, 66, 76, 70, 60, 92]) {
             dat(*h, x, p(6), p(w), p(28));
             x += p(w) + p(4);
         }
@@ -358,7 +426,7 @@ impl App {
         let (tren, day) = (p(40), c - p(24));
         dat(self.trang_thai, p(8), day, r - p(16), p(24));
         let cot = if self.hien_cot { p(150) } else { 0 };
-        let kh = if self.kieu_khung == Khung::An { 0 } else { p(if self.kieu_khung == Khung::Kiem { 390 } else { 290 }).min(r / 2) };
+        let kh = if self.kieu_khung == Khung::An { 0 } else { p(if matches!(self.kieu_khung, Khung::Kiem | Khung::Tim) { 390 } else { 290 }).min(r / 2) };
         hien(self.ds, self.hien_cot);
         hien(self.khung, kh > 0);
         dat(self.ds, 0, tren, cot, day - tren);
@@ -366,7 +434,7 @@ impl App {
         dat(self.xem, cot, tren, r - cot - kh, day - tren);
         if kh > 0 {
             let (w, le) = (kh - p(20), p(10));
-            for h in self.soat.iter().chain(&self.lo).chain([&self.kiem, &self.kiem_nhan]) {
+            for h in self.soat.iter().chain(&self.lo).chain(&self.tn).chain([&self.kiem, &self.kiem_nhan]) {
                 hien(*h, false);
             }
             match self.kieu_khung {
@@ -412,6 +480,16 @@ impl App {
                     dat(self.kiem, le, p(66), w, day - tren - p(76));
                     hien(self.kiem, true);
                     hien(self.kiem_nhan, true);
+                }
+                Khung::Tim => {
+                    let nut = p(116);
+                    dat(self.tn[0], le, p(14), w - nut - p(6), p(20));
+                    dat(self.tn[1], le + w - nut, p(8), nut, p(28));
+                    dat(self.tn[2], le, p(43), w - nut - p(6), p(26));
+                    dat(self.tn[3], le + w - nut, p(42), nut, p(28));
+                    dat(self.tn[4], le, p(76), w, p(54));
+                    dat(self.tn[5], le, p(134), w, day - tren - p(144));
+                    self.tn.iter().for_each(|h| hien(*h, true));
                 }
                 Khung::An => {}
             }
@@ -513,6 +591,7 @@ impl App {
             CheDo::SuaDoan => "Bấm vào đoạn cần sửa. Ctrl+Enter để ghi, Esc để thôi",
             CheDo::ThemChu => "Bấm vào chỗ cần thêm chữ. Enter để ghi, Esc để thôi",
             CheDo::ThemAnh => "Kéo chuột chọn khung đặt ảnh. Esc để thôi",
+            CheDo::XoaVung => "Kéo chuột chọn vùng cần xóa hẳn. Esc để thôi",
             CheDo::Che => "Kéo chuột chọn vùng cần che. Chữ trong vùng bị xóa, ảnh quét bên dưới vẫn còn. Esc để thôi",
         };
         self.nhan(s);
@@ -635,13 +714,60 @@ impl App {
                 if d.nghi {
                     kl += " (còn từ chưa soát)";
                 }
-                for (c, s) in [kl.as_str(), &d.chi_tieu, &d.gioi_han, &d.ket_qua].iter().enumerate() {
-                    let mut t = w(s);
-                    let it = LVITEMW { mask: LVIF_TEXT, iItem: n as i32, iSubItem: c as i32, pszText: t.as_mut_ptr(), ..std::mem::zeroed() };
-                    SendMessageW(self.kiem, if c == 0 { LVM_INSERTITEMW } else { LVM_SETITEMW }, 0, &it as *const _ as LPARAM);
-                }
+                self.them_hang(self.kiem, n, &[kl.as_str(), &d.chi_tieu, &d.gioi_han, &d.ket_qua]);
             }
         }
+    }
+
+    // ---- Tìm trong nhiều file ----
+
+    fn tim_nhieu(&mut self) {
+        if self.phu.ban {
+            self.phu.huy();
+            return;
+        }
+        let chu = doc_chu(self.tn[2]);
+        let Some(goc) = self.tn_goc.clone() else { return dat_chu(self.tn[4], "Hãy chọn thư mục trước.") };
+        let Some(kim) = Kim::moi(&chu) else { return dat_chu(self.tn[4], "Hãy gõ chữ cần tìm.") };
+        self.tn_chu = chu;
+        self.tn_kq.clear();
+        unsafe { SendMessageW(self.tn[5], LVM_DELETEALLITEMS, 0, 0) };
+        dat_chu(self.tn[4], "Đang tìm…");
+        dat_chu(self.tn[3], "Dừng");
+        self.phu.tim(self.l.pdf.clone(), goc, kim);
+    }
+
+    fn them_kq_tim(&mut self, v: Vec<Thay>) {
+        for t in v {
+            if self.tn_kq.len() >= T_TOI_DA {
+                return;
+            }
+            let goc = self.tn_goc.as_deref().unwrap_or(Path::new(""));
+            let ten = t.tep.strip_prefix(goc).unwrap_or(&t.tep).to_string_lossy().to_string();
+            let trang = if t.so_cho > 0 { (t.trang + 1).to_string() } else { String::new() };
+            self.them_hang(self.tn[5], self.tn_kq.len(), &[&ten, &trang, &t.doan]);
+            self.tn_kq.push(t);
+        }
+    }
+
+    fn tim_xong(&mut self, k: TongKet) {
+        let so = self.tn_kq.len();
+        let mut s = if k.so_tep == 0 && !k.huy {
+            "Thư mục này không có file PDF nào.".to_string()
+        } else {
+            format!("{}{} trong {} file.", if k.huy { "Đã dừng. " } else { "" }, if so == 0 { "Không thấy".into() } else if so >= T_TOI_DA { format!("Hơn {so} trang có chữ này, chỉ hiện {so} trang đầu") } else { format!("Thấy ở {so} trang") }, k.so_tep)
+        };
+        if !k.chua_ocr.is_empty() {
+            s += &format!(" {} file có trang quét chưa OCR nên có thể sót.", k.chua_ocr.len());
+        }
+        if !k.loi.is_empty() {
+            s += &format!(" {} file không đọc được.", k.loi.len());
+        }
+        dat_chu(self.tn[4], &s);
+        dat_chu(self.tn[3], "Tìm");
+        let hang = |ds: Vec<PathBuf>, s: &str| ds.into_iter().map(|tep| Thay { tep, trang: 0, so_cho: 0, doan: s.into() }).collect::<Vec<_>>();
+        self.them_kq_tim(hang(k.chua_ocr, "(có trang quét chưa OCR)"));
+        self.them_kq_tim(hang(k.loi, "(không đọc được: hỏng, có mật khẩu hoặc không có quyền)"));
     }
 
     fn nhan_tin(&mut self) {
@@ -689,6 +815,91 @@ impl App {
 
 // ---- Lệnh ----
 
+fn nhan_tin_phu() {
+    while let Some((a, t)) = app().and_then(|a| a.phu.tin().map(|t| (a, t))) {
+        match t {
+            TinPhu::DangTim(n, tong, v) => {
+                a.them_kq_tim(v);
+                dat_chu(a.tn[4], &format!("Đang tìm… {n}/{tong} file, thấy ở {} trang", a.tn_kq.len()));
+            }
+            TinPhu::TimXong(k) => a.tim_xong(k),
+            TinPhu::DangSo(n, tong) => a.nhan(&format!("Đang so sánh trang {n}/{tong}. Bấm Esc để hủy")),
+            TinPhu::SoXong(k) => so_xong(*k),
+            TinPhu::Loi(s) if s == qcf_ocr::DA_HUY => a.nhan("Đã hủy so sánh"),
+            TinPhu::Loi(s) => {
+                a.nhan("");
+                bao_loi(s);
+            }
+        }
+    }
+}
+
+/// Mở file có kết quả tìm và nhảy tới trang đó.
+fn mo_kq_tim(n: usize) {
+    let Some(a) = app() else { return };
+    let Some(t) = a.tn_kq.get(n).cloned() else { return };
+    if a.l.nguon.first() != Some(&t.tep) {
+        mo_tep(&t.tep);
+    }
+    let Some(a) = app() else { return };
+    // Người dùng có thể đã chọn giữ file đang sửa dở
+    if a.l.nguon.first() != Some(&t.tep) || t.so_cho == 0 {
+        return;
+    }
+    let q = a.tn_chu.clone();
+    dat_chu(a.tim, &q);
+    match a.l.tim_tu_trang(&q, t.trang) {
+        Ok((n, tong)) => a.nhan(&format!("Tìm thấy {n}/{tong}. F3: kết quả kế tiếp")),
+        Err(e) => bao_loi(e),
+    }
+    a.cap_nhat();
+}
+
+fn so_sanh() {
+    let Some(p) = chon_mo(LOC_MO, false).into_iter().next() else { return };
+    let Some(a) = app() else { return };
+    let (x, y) = match a.l.hai_ben(&p) {
+        Ok(v) => v,
+        Err(e) => return bao_loi(format!("{e:#}")),
+    };
+    let (m, n) = (x.chua_ocr(), y.chua_ocr());
+    if m + n > 0 {
+        let s = format!("Còn trang quét chưa OCR: file đang mở {m} trang, file kia {n} trang. Các trang này chỉ so được theo hình, dễ sót chỗ đổi nhỏ như một chữ số.\n\nMuốn so theo chữ, hãy OCR cả hai file rồi lưu lại. Vẫn so luôn?");
+        if hop_bao(&s, MB_YESNO | MB_ICONQUESTION) != IDYES {
+            return;
+        }
+    }
+    let Some(a) = app() else { return };
+    a.so_voi = p;
+    a.nhan("Đang so sánh… Bấm Esc để hủy");
+    a.phu.so(x, y);
+}
+
+fn so_xong(k: KetQuaSo) {
+    let Some(a) = app() else { return };
+    let kia = a.so_voi.clone();
+    if k.muc.is_empty() {
+        a.nhan("So sánh xong: không thấy chỗ khác nhau");
+        hop_bao(&format!("Không thấy chỗ khác nhau giữa file đang mở và {}.\n\nKết quả chỉ tương đối{}.", kia.file_name().unwrap_or_default().to_string_lossy(), if k.theo_hinh > 0 { ": có trang chỉ so theo hình, có thể sót chỗ đổi nhỏ" } else { ": chỉ so chữ, không so hình ảnh, con dấu, chữ ký" }), MB_OK | MB_ICONINFORMATION);
+        return;
+    }
+    let so = if k.theo_hinh > 0 { "So sánh xong, có chỗ khác nhau".to_string() } else { format!("So sánh xong: {} chỗ khác nhau", k.muc.len()) };
+    a.nhan(&format!("{so}. Chọn nơi lưu bản đối chiếu"));
+    let ten: String = format!("So sánh {} và {}", a.l.ten(), kia.file_stem().unwrap_or_default().to_string_lossy()).chars().take(120).collect();
+    let luu = chon_luu(&format!("{ten}.pdf"), LOC_PDF, "pdf");
+    let Some(a) = app() else { return };
+    let Some(p) = luu else { return a.nhan(&format!("{so}. Chưa lưu bản đối chiếu")) };
+    let cam: Vec<&Path> = a.l.nguon.iter().map(PathBuf::as_path).chain([kia.as_path()]).collect();
+    if let Err(e) = k.ban_doi_chieu.luu(&p, &cam) {
+        return bao_loi(format!("{e:#}"));
+    }
+    a.nhan(&format!("{so}. Đã lưu {}", p.display()));
+    // Mở ở cửa sổ riêng để file đang làm vẫn còn nguyên
+    if let Err(e) = std::env::current_exe().and_then(|x| std::process::Command::new(x).arg(&p).spawn()) {
+        bao_loi(format!("Đã lưu bản đối chiếu nhưng không tự mở được: {e}"));
+    }
+}
+
 /// Hỏi khi còn thay đổi chưa lưu. Trả về true nếu được đi tiếp.
 fn duoc_bo() -> bool {
     !app().is_some_and(|a| a.l.da_doi) || hop_bao("Tài liệu có thay đổi chưa lưu. Bỏ các thay đổi này?", MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) == IDYES
@@ -707,7 +918,10 @@ fn mo_tep(p: &Path) {
         Ok(()) => {
             a.da_luu = None;
             a.lo_tt = None;
-            a.kieu_khung = Khung::An;
+            // Đang duyệt kết quả tìm nhiều file thì giữ danh sách
+            if a.kieu_khung != Khung::Tim {
+                a.kieu_khung = Khung::An;
+            }
             a.loi_nhan = String::new();
             a.anh_nho.clear();
             a.xep();
@@ -916,7 +1130,23 @@ fn lenh(id: usize) {
             }
             unsafe { ShellExecuteW(a.chinh, null(), w(&p).as_ptr(), null(), null(), SW_SHOWNORMAL) };
         }
+        CONG_CU => menu(id),
+        TIM_NHIEU => {
+            a.doi_khung(Khung::Tim);
+            unsafe { SetFocus(a.tn[if a.tn_goc.is_none() { 1 } else { 2 }]) };
+        }
+        T_MUC => {
+            if let Some(p) = chon_thu_muc() {
+                let a = app().unwrap();
+                dat_chu(a.tn[0], &p.to_string_lossy());
+                a.tn_goc = Some(p);
+                unsafe { SetFocus(a.tn[2]) };
+            }
+        }
+        T_TIM => a.tim_nhieu(),
         _ if !mo_file => {}
+        SO_SANH if a.phu.ban => a.nhan("Đang có việc tìm hoặc so sánh chạy, hãy đợi xong"),
+        SO_SANH => so_sanh(),
         LUU => luu(),
         SUA | TRANG | XUAT => menu(id),
         OCR => {
@@ -937,7 +1167,17 @@ fn lenh(id: usize) {
             let ma = a.l.trang[i].ma;
             a.ocr(vec![(i, ma)]);
         }
-        SUA_DONG | SUA_DOAN | THEM_CHU | THEM_ANH | CHE => {
+        SUA_DONG | SUA_DOAN | THEM_CHU | THEM_ANH | CHE | XOA_VUNG => {
+            if id == XOA_VUNG && a.l.che_do != CheDo::XoaVung {
+                let s = "Kéo chuột chọn vùng cần xóa. Chữ, hình và chữ OCR trong vùng bị xóa hẳn, không ai lấy lại được từ file mới.\n\n\
+                    - Trang đó thành ảnh: vẫn tìm được chữ ngoài vùng, nhưng không sửa chữ gốc được nữa.\n\
+                    - Mục lục, thuộc tính và file đính kèm của PDF cũng bị bỏ, vì có thể lặp lại thông tin mật.\n\
+                    - Trang khác có cùng thông tin thì phải xóa riêng.\n\
+                    - Phải bấm Lưu để ghi ra file mới. File gốc vẫn còn thông tin này, đừng gửi nhầm.";
+                if hop_bao(s, MB_OKCANCEL | MB_ICONWARNING) != IDOK {
+                    return;
+                }
+            }
             if duoc_sua() {
                 let a = app().unwrap();
                 a.doi_che_do(match id {
@@ -945,6 +1185,7 @@ fn lenh(id: usize) {
                     SUA_DOAN => CheDo::SuaDoan,
                     THEM_CHU => CheDo::ThemChu,
                     THEM_ANH => CheDo::ThemAnh,
+                    XOA_VUNG => CheDo::XoaVung,
                     _ => CheDo::Che,
                 });
             }
@@ -1056,12 +1297,13 @@ fn chep(s: &str) {
 fn menu(id: usize) {
     let Some(a) = app() else { return };
     let ds: &[(usize, &str)] = match id {
-        SUA => &[(SUA_DONG, "Sửa một dòng"), (SUA_DOAN, "Sửa cả đoạn"), (THEM_CHU, "Thêm chữ"), (THEM_ANH, "Thêm ảnh"), (CHE, "Che một vùng"), (0, ""), (HOAN_TAC, "Hoàn tác\tCtrl+Z")],
+        SUA => &[(SUA_DONG, "Sửa một dòng"), (SUA_DOAN, "Sửa cả đoạn"), (THEM_CHU, "Thêm chữ"), (THEM_ANH, "Thêm ảnh"), (CHE, "Che một vùng (ảnh gốc vẫn còn)"), (XOA_VUNG, "Xóa hẳn một vùng (thông tin mật)"), (0, ""), (HOAN_TAC, "Hoàn tác\tCtrl+Z")],
         TRANG => &[
             (GHEP, "Ghép thêm file…"), (TACH, "Tách trang đã chọn ra file mới…"), (0, ""), (XOAY_P, "Xoay phải"), (XOAY_T, "Xoay trái"), (LEN, "Chuyển lên"), (XUONG, "Chuyển xuống"), (XOA, "Xóa trang"), (0, ""),
             (COT, "Cột ảnh trang\tF4"),
         ],
         XUAT => &[(X_EXCEL, "Excel…"), (X_WORD, "Word…"), (X_TXT, "Văn bản TXT…"), (0, ""), (X_LO, "Trích thông tin lô"), (X_KIEM, "So kết quả với giới hạn")],
+        CONG_CU => &[(TIM_NHIEU, "Tìm trong nhiều file…"), (SO_SANH, "So sánh với file khác…")],
         _ => &[(CHEP, "Chép chữ của trang"), (OCR_LAI, "OCR lại trang này"), (VUA_NGANG, "Vừa bề ngang\tCtrl+0"), (0, ""), (COT, "Cột ảnh trang\tF4"), (KHUNG, "Khung soát\tF9"), (TU_DIEN, "Từ điển riêng"), (0, ""), (GIOI_THIEU, "Giới thiệu")],
     };
     let chon = match a.l.che_do {
@@ -1070,18 +1312,19 @@ fn menu(id: usize) {
         CheDo::ThemChu => THEM_CHU,
         CheDo::ThemAnh => THEM_ANH,
         CheDo::Che => CHE,
+        CheDo::XoaVung => XOA_VUNG,
         CheDo::Xem => 0,
     };
     unsafe {
         let m = CreatePopupMenu();
         for (i, t) in ds {
-            let mo = (*i == HOAN_TAC && !a.l.co_hoan_tac()) || (a.l.tl.is_none() && !matches!(*i, 0 | TU_DIEN | GIOI_THIEU)) || (*i == OCR_LAI && a.ocr.ban);
+            let mo = (*i == HOAN_TAC && !a.l.co_hoan_tac()) || (a.l.tl.is_none() && !matches!(*i, 0 | TU_DIEN | GIOI_THIEU | TIM_NHIEU)) || (*i == OCR_LAI && a.ocr.ban);
             let co = (*i == chon && chon != 0) || (*i == COT && a.hien_cot) || (*i == KHUNG && a.kieu_khung != Khung::An);
             let k = if *i == 0 { MF_SEPARATOR } else { MF_STRING | if mo { MF_GRAYED } else { 0 } | if co { MF_CHECKED } else { 0 } };
             AppendMenuW(m, k, *i, w(t).as_ptr());
         }
         let mut p = POINT { x: 0, y: 0 };
-        if (SUA..=XUAT).contains(&id) {
+        if (SUA..=XUAT).contains(&id) || id == CONG_CU {
             let mut r: RECT = std::mem::zeroed();
             GetWindowRect(a.nut[id - MO], &mut r);
             p = POINT { x: r.left, y: r.bottom };
@@ -1102,11 +1345,11 @@ fn phim(m: &MSG) -> bool {
     }
     let (ctrl, k) = (phim_giu(VK_CONTROL), m.wParam as u16);
     let trong_sua = !a.sua.is_null() && m.hwnd == a.sua;
-    let trong_o = trong_sua || m.hwnd == a.tim || m.hwnd == a.soat[2] || a.lo.contains(&m.hwnd);
+    let trong_o = trong_sua || m.hwnd == a.tim || m.hwnd == a.soat[2] || m.hwnd == a.tn[2] || a.lo.contains(&m.hwnd);
     if m.message == WM_SYSKEYDOWN {
         // Alt + chữ cái gạch chân trên nút
         let id = match k as u8 {
-            b'M' => MO, b'L' => LUU, b'S' => SUA, b'T' => TRANG, b'X' => XUAT, b'O' => OCR,
+            b'M' => MO, b'L' => LUU, b'S' => SUA, b'T' => TRANG, b'X' => XUAT, b'O' => OCR, b'C' => CONG_CU,
             _ => return false,
         };
         lenh(id);
@@ -1155,6 +1398,8 @@ fn phim(m: &MSG) -> bool {
             if trong_sua {
                 a.dong_o_sua();
                 unsafe { SetFocus(a.xem) };
+            } else if a.phu.ban {
+                a.phu.huy();
             } else if a.ocr.ban {
                 a.ocr.huy();
                 a.nhan("Đang hủy…");
@@ -1177,11 +1422,15 @@ fn phim(m: &MSG) -> bool {
             tim();
             true
         }
+        VK_RETURN if m.hwnd == a.tn[2] => {
+            a.tim_nhieu();
+            true
+        }
         VK_RETURN if m.hwnd == a.soat[2] => {
             lenh(S_XN);
             true
         }
-        VK_RETURN if a.nut.contains(&m.hwnd) || a.soat.contains(&m.hwnd) || a.lo.contains(&m.hwnd) => {
+        VK_RETURN if a.nut.contains(&m.hwnd) || a.soat.contains(&m.hwnd) || a.lo.contains(&m.hwnd) || m.hwnd == a.tn[1] || m.hwnd == a.tn[3] => {
             unsafe { SendMessageW(m.hwnd, BM_CLICK, 0, 0) };
             true
         }
@@ -1191,14 +1440,14 @@ fn phim(m: &MSG) -> bool {
                 let h = GetNextDlgTabItem(a.chinh, m.hwnd, phim_giu(VK_SHIFT) as i32);
                 if !h.is_null() {
                     SetFocus(h);
-                    if h == a.tim || h == a.soat[2] || a.lo.contains(&h) {
+                    if h == a.tim || h == a.soat[2] || h == a.tn[2] || a.lo.contains(&h) {
                         SendMessageW(h, EM_SETSEL, 0, -1);
                     }
                 }
             }
             true
         }
-        _ if trong_o || m.hwnd == a.ds || m.hwnd == a.kiem => false,
+        _ if trong_o || m.hwnd == a.ds || m.hwnd == a.kiem || m.hwnd == a.tn[5] => false,
         VK_NEXT | VK_SPACE if m.hwnd == a.xem || k == VK_NEXT => {
             cuon(a.l.vh * 9 / 10, 0);
             true
@@ -1297,6 +1546,8 @@ unsafe extern "system" fn tt_chinh(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
             mo_tep(&p);
         }
         TIN_OCR => a.nhan_tin(),
+        TIN_PHU => nhan_tin_phu(),
+        TIN_KQ_TIM => mo_kq_tim(wp),
         WM_DRAWITEM => ve_muc_cot(&*(lp as *const DRAWITEMSTRUCT)),
         WM_MEASUREITEM => (*(lp as *mut MEASUREITEMSTRUCT)).itemHeight = a.px(150) as u32,
         WM_SETFOCUS => {
@@ -1306,6 +1557,7 @@ unsafe extern "system" fn tt_chinh(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
             if duoc_bo() {
                 if let Some(a) = app() {
                     a.ocr.huy();
+                    a.phu.huy();
                 }
                 DestroyWindow(h);
             }
@@ -1435,7 +1687,7 @@ unsafe extern "system" fn tt_xem(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRE
                         a.nap_soat();
                     }
                 }
-                CheDo::ThemAnh | CheDo::Che => {
+                CheDo::ThemAnh | CheDo::Che | CheDo::XoaVung => {
                     a.keo = Some((i, px, py));
                     SetCapture(h);
                 }
@@ -1464,6 +1716,22 @@ unsafe extern "system" fn tt_xem(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRE
                 if hop[2] - hop[0] < 4.0 || hop[3] - hop[1] < 4.0 {
                     return 0;
                 }
+                if a.l.che_do == CheDo::XoaVung {
+                    let co_chu = a.l.trang[i].kq.is_some();
+                    SetCursor(LoadCursorW(null_mut(), IDC_WAIT));
+                    match a.l.xoa_vung(i, hop) {
+                        Ok(con) => {
+                            a.sau_khi_sua(&[]);
+                            a.nhan(if co_chu || a.l.trang[i].ocr { "Đã xóa hẳn vùng đã chọn. Bấm Lưu để ghi ra file mới; file gốc vẫn còn thông tin này" } else { "Đã xóa hẳn vùng đã chọn. Bấm Lưu để ghi ra file mới; muốn tìm được chữ thì OCR trang này" });
+                            if !con.is_empty() {
+                                let ds = con.iter().take(8).map(|(c, n)| format!("- {}: {n} chỗ", c.chars().take(60).collect::<String>())).collect::<Vec<_>>().join("\n");
+                                hop_bao(&format!("Chữ vừa xóa vẫn còn ở chỗ khác trong file:\n\n{ds}\n\nDùng ô Tìm (Ctrl+F) để tới từng chỗ và xóa tiếp nếu cần."), MB_OK | MB_ICONWARNING);
+                            }
+                        }
+                        Err(e) => bao_loi(format!("{e:#}")),
+                    }
+                    return 0;
+                }
                 let r = if a.l.che_do == CheDo::Che {
                     a.l.che(i, hop)
                 } else {
@@ -1485,7 +1753,7 @@ unsafe extern "system" fn tt_xem(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRE
         WM_SETCURSOR if (lp & 0xFFFF) as u32 == HTCLIENT => {
             let c = match a.l.che_do {
                 CheDo::Xem => IDC_ARROW,
-                CheDo::ThemAnh | CheDo::Che => IDC_CROSS,
+                CheDo::ThemAnh | CheDo::Che | CheDo::XoaVung => IDC_CROSS,
                 _ => IDC_IBEAM,
             };
             SetCursor(LoadCursorW(null_mut(), c));
@@ -1500,6 +1768,16 @@ unsafe extern "system" fn tt_khung(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
     let Some(a) = app() else { return DefWindowProcW(h, m, wp, lp) };
     match m {
         WM_COMMAND => return SendMessageW(a.chinh, m, wp, lp),
+        WM_NOTIFY => {
+            let n = &*(lp as *const NMHDR);
+            if n.idFrom == T_DS && n.code == LVN_ITEMACTIVATE {
+                let i = (*(lp as *const NMITEMACTIVATE)).iItem;
+                if i >= 0 {
+                    // Mở sau khi danh sách xử lý xong cú bấm, vì có thể hiện hộp thoại
+                    PostMessageW(a.chinh, TIN_KQ_TIM, i as WPARAM, 0);
+                }
+            }
+        }
         WM_PAINT => {
             let mut p: PAINTSTRUCT = std::mem::zeroed();
             let dc = BeginPaint(h, &mut p);

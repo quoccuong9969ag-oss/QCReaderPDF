@@ -1,8 +1,8 @@
 //! Sửa nội dung trang: sửa và thêm chữ, thêm ảnh, che vùng, lớp chữ ẩn sau OCR.
-use crate::{ffi::MaTran, ffi::P, rong16, Hop, TaiLieu, Trang, TuPdf};
+use crate::{ffi::{DocTep, MaTran, P}, rong16, Hop, TaiLieu, Trang, TuPdf};
 use anyhow::{bail, Result};
 use image::RgbImage;
-use std::os::raw::{c_char, c_int, c_uint, c_ulong};
+use std::os::raw::{c_char, c_int, c_uint, c_ulong, c_void};
 
 const FONT: [&[u8]; 12] = [
     include_bytes!("../../../tai_nguyen/font/QCFSans-Regular.ttf"),
@@ -18,6 +18,13 @@ const FONT: [&[u8]; 12] = [
     include_bytes!("../../../tai_nguyen/font/QCFMono-Italic.ttf"),
     include_bytes!("../../../tai_nguyen/font/QCFMono-BoldItalic.ttf"),
 ];
+
+extern "C" fn doc_khuc(nguon: *mut c_void, vt: c_ulong, ra: *mut u8, n: c_ulong) -> c_int {
+    let d = unsafe { &*(nguon as *const Vec<u8>) };
+    let Some(k) = d.get(vt as usize..vt as usize + n as usize) else { return 0 };
+    unsafe { std::ptr::copy_nonoverlapping(k.as_ptr(), ra, k.len()) };
+    1
+}
 
 /// Kiểu chữ của phần thêm vào hoặc thay thế.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -369,24 +376,53 @@ impl TaiLieu {
 
     /// Thêm một dòng chữ, chân chữ trái ở (x, y). Trả về độ rộng.
     pub fn them_chu(&mut self, i: usize, x: f32, y: f32, chu: &str, kieu: &Kieu) -> Result<f32> {
-        if !Self::font_du_chu(chu) {
+        self.them_nhieu_chu(i, &[(x, y, chu, *kieu)])
+    }
+
+    /// Thêm nhiều dòng chữ trong một lần ghi trang. Trả về độ rộng của dòng cuối.
+    pub fn them_nhieu_chu(&mut self, i: usize, ds: &[(f32, f32, &str, Kieu)]) -> Result<f32> {
+        if !ds.iter().all(|d| Self::font_du_chu(d.2)) {
             bail!("Có ký tự mà font đi kèm không hỗ trợ");
         }
         let pdf = self.pdf.clone();
         let _g = pdf.giu();
-        let fo = self.font_kem(kieu)?;
+        let fo = ds.iter().map(|d| self.font_kem(&d.3)).collect::<Result<Vec<P>>>()?;
+        let t = self.trang(i)?;
+        let f = self.h();
+        let mut rong = 0.0;
+        unsafe {
+            for ((x, y, chu, kieu), fo) in ds.iter().zip(fo) {
+                let o = (f.FPDFPageObj_CreateTextObj)(self.doc, fo, kieu.co);
+                (f.FPDFText_SetText)(o, rong16(chu).as_ptr());
+                (f.FPDFPageObj_SetMatrix)(o, &t.ma_tran_chu(*x, *y, 1.0));
+                self.dat_mau(o, kieu.mau);
+                (f.FPDFPage_InsertObject)(t.p, o);
+                let h = self.hop_dt(&t, o);
+                rong = h[2] - h[0];
+            }
+        }
+        self.sinh_noi_dung(&t)?;
+        Ok(rong)
+    }
+
+    /// Tô các mảng màu trong suốt lên trang, chữ bên dưới vẫn đọc được.
+    pub fn to_vung(&mut self, i: usize, ds: &[Hop], mau: [u8; 3]) -> Result<()> {
+        if ds.is_empty() {
+            return Ok(());
+        }
+        let _g = self.pdf.giu();
         let t = self.trang(i)?;
         let f = self.h();
         unsafe {
-            let o = (f.FPDFPageObj_CreateTextObj)(self.doc, fo, kieu.co);
-            (f.FPDFText_SetText)(o, rong16(chu).as_ptr());
-            (f.FPDFPageObj_SetMatrix)(o, &t.ma_tran_chu(x, y, 1.0));
-            self.dat_mau(o, kieu.mau);
-            (f.FPDFPage_InsertObject)(t.p, o);
-            let h = self.hop_dt(&t, o);
-            self.sinh_noi_dung(&t)?;
-            Ok(h[2] - h[0])
+            for h in ds {
+                let (a, b) = (t.vao(h[0], h[1]), t.vao(h[2], h[3]));
+                let o = (f.FPDFPageObj_CreateNewRect)(a.0.min(b.0), a.1.min(b.1), (a.0 - b.0).abs(), (a.1 - b.1).abs());
+                (f.FPDFPageObj_SetFillColor)(o, mau[0] as c_uint, mau[1] as c_uint, mau[2] as c_uint, 80);
+                (f.FPDFPath_SetDrawMode)(o, 2, 0);
+                (f.FPDFPage_InsertObject)(t.p, o);
+            }
         }
+        self.sinh_noi_dung(&t)
     }
 
     /// Độ rộng của một chuỗi khi viết bằng font đi kèm, tính bằng điểm.
@@ -568,6 +604,23 @@ impl TaiLieu {
         Ok(con)
     }
 
+    /// Xóa hẳn vùng `hop`: vẽ trang ra ảnh, tô đen vùng đó rồi thay cả trang bằng tấm ảnh.
+    /// Cách này không phụ thuộc trang được dựng ra sao, nên không sót chữ hay điểm ảnh nào bên dưới.
+    pub fn xoa_vung(&self, i: usize, hop: Hop) -> Result<TaiLieu> {
+        // Trang quét: vẽ đúng độ phân giải gốc để ảnh không bị nhòe thêm
+        let dpi = self.dpi_anh(i)?.map_or(300.0, |d| d.clamp(150.0, 400.0));
+        let mut a = self.ve_trang(i, dpi)?;
+        let k = dpi / 72.0;
+        let (w, h) = a.dimensions();
+        let v = |x: f32, le: f32, toi: u32| (x * k + le).clamp(0.0, toi as f32) as u32;
+        for y in v(hop[1].floor(), 0.0, h)..v(hop[3].ceil(), 1.0, h) {
+            for x in v(hop[0].floor(), 0.0, w)..v(hop[2].ceil(), 1.0, w) {
+                a.put_pixel(x, y, image::Rgb([0, 0, 0]));
+            }
+        }
+        self.thay_bang_anh(i, &a)
+    }
+
     pub fn them_anh(&mut self, i: usize, anh: &RgbImage, hop: Hop) -> Result<()> {
         let _g = self.pdf.giu();
         let mut t = self.trang(i)?;
@@ -583,28 +636,51 @@ impl TaiLieu {
                 (f.FPDFPageObj_Destroy)(o);
                 bail!("Không thêm được ảnh");
             }
-            let m = t.ma_tran_chu(hop[0], hop[3], 1.0);
-            let (rw, rh) = (hop[2] - hop[0], hop[3] - hop[1]);
-            (f.FPDFPageObj_SetMatrix)(o, &MaTran { a: m.a * rw, b: m.b * rw, c: m.c * rh, d: m.d * rh, ..m });
-            (f.FPDFPage_InsertObject)(t.p, o);
+            self.dat_khung_anh(&t, o, hop);
         }
         self.sinh_noi_dung(&t)
+    }
+
+    /// Như `them_anh` nhưng nén cho file nhẹ: ảnh chỉ có đen và trắng giữ nguyên từng điểm, ảnh khác nén JPEG.
+    pub(crate) fn them_anh_nen(&mut self, i: usize, anh: &RgbImage, hop: Hop) -> Result<()> {
+        let xam = anh.pixels().all(|p| p[0] == p[1] && p[1] == p[2]);
+        if xam && anh.pixels().all(|p| p[0] == 0 || p[0] == 255) {
+            return self.them_anh(i, anh, hop);
+        }
+        let mut d: Vec<u8> = vec![];
+        let nen = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut d, 90);
+        if xam {
+            image::DynamicImage::ImageRgb8(anh.clone()).to_luma8().write_with_encoder(nen)?;
+        } else {
+            anh.write_with_encoder(nen)?;
+        }
+        let _g = self.pdf.giu();
+        let mut t = self.trang(i)?;
+        let f = self.h();
+        let mut n = DocTep { dai: d.len() as c_ulong, doc: doc_khuc, nguon: &d };
+        unsafe {
+            let o = (f.FPDFPageObj_NewImageObj)(self.doc);
+            if (f.FPDFImageObj_LoadJpegFileInline)(&mut t.p, 1, o, &mut n) == 0 {
+                (f.FPDFPageObj_Destroy)(o);
+                bail!("Không thêm được ảnh");
+            }
+            self.dat_khung_anh(&t, o, hop);
+        }
+        self.sinh_noi_dung(&t)
+    }
+
+    unsafe fn dat_khung_anh(&self, t: &Trang, o: P, hop: Hop) {
+        let m = t.ma_tran_chu(hop[0], hop[3], 1.0);
+        let (rw, rh) = (hop[2] - hop[0], hop[3] - hop[1]);
+        (self.h().FPDFPageObj_SetMatrix)(o, &MaTran { a: m.a * rw, b: m.b * rw, c: m.c * rh, d: m.d * rh, ..m });
+        (self.h().FPDFPage_InsertObject)(t.p, o);
     }
 
     /// Trang mới chỉ chứa một ảnh, dùng khi mở file ảnh.
     pub fn them_trang_anh(&mut self, anh: &RgbImage, dpi: f32) -> Result<()> {
         let (w, h) = (anh.width() as f32 * 72.0 / dpi, anh.height() as f32 * 72.0 / dpi);
         let n = self.so_trang();
-        {
-            let _g = self.pdf.giu();
-            unsafe {
-                let p = (self.h().FPDFPage_New)(self.doc, n as c_int, w as f64, h as f64);
-                if p.is_null() {
-                    bail!("Không tạo được trang");
-                }
-                (self.h().FPDF_ClosePage)(p);
-            }
-        }
+        self.trang_moi(n, w, h)?;
         self.them_anh(n, anh, [0.0, 0.0, w, h])
     }
 

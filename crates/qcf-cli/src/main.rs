@@ -34,6 +34,18 @@ enum Viec {
     Xuat { tep: PathBuf, ra: PathBuf },
     /// Trích thông tin lô và so kết quả với giới hạn
     Qc { tep: PathBuf },
+    /// Xóa hẳn một vùng trên trang: mọi điểm ảnh và chữ trong vùng
+    XoaVung {
+        tep: PathBuf,
+        trang: usize,
+        /// x0,y0,x1,y1 tính bằng điểm, gốc ở góc trên trái
+        vung: String,
+        ra: PathBuf,
+    },
+    /// Tìm một cụm từ trong mọi file PDF của thư mục
+    Tim { thu_muc: PathBuf, chu: String },
+    /// So sánh hai file, ghi bản đối chiếu ra PDF
+    SoSanh { a: PathBuf, b: PathBuf, ra: PathBuf },
     /// Đọc file PDF, PNG hoặc JPG; ghi kết quả JSON và TXT
     Ocr {
         tep: Vec<PathBuf>,
@@ -79,6 +91,34 @@ fn main() -> Result<()> {
                 println!("tr.{} {} | {} | {} | {:?}{}", d.trang + 1, d.chi_tieu, d.gioi_han, d.ket_qua, d.ket_luan, if d.nghi { " (chưa soát)" } else { "" });
             }
             Ok(())
+        }
+        Viec::XoaVung { tep, trang, vung, ra } => {
+            let t = qcf_pdf::Pdf::mo(&qcf_ocr::CongCu::tim().pdfium)?.mo_tep(&tep)?;
+            let v: Vec<f32> = vung.split(',').map(|s| s.trim().parse()).collect::<Result<_, _>>()?;
+            let Ok(v) = <[f32; 4]>::try_from(v) else { bail!("Vùng cần đúng 4 số") };
+            t.xoa_vung(trang.checked_sub(1).context("Trang đếm từ 1")?, v)?.luu(&ra, &[&tep])
+        }
+        Viec::Tim { thu_muc, chu } => {
+            let pdf = qcf_pdf::Pdf::mo(&qcf_ocr::CongCu::tim().pdfium)?;
+            let kim = qcf_export::tim::Kim::moi(&chu).context("Chưa có chữ cần tìm")?;
+            let k = qcf_export::tim::tim_thu_muc(&pdf, &thu_muc, &kim, &|| false, &|_, _, v| {
+                for t in v {
+                    println!("{} | trang {} | {} chỗ | {}", t.tep.display(), t.trang + 1, t.so_cho, t.doan);
+                }
+            });
+            println!("Đã tìm {} file; {} file còn trang chưa có chữ; {} không đọc được", k.so_tep, k.chua_ocr.len(), k.loi.len());
+            Ok(())
+        }
+        Viec::SoSanh { a, b, ra } => {
+            use qcf_export::so_sanh::{so_sanh, Ben};
+            let pdf = qcf_pdf::Pdf::mo(&qcf_ocr::CongCu::tim().pdfium)?;
+            let bd = std::time::Instant::now();
+            let k = so_sanh(&Ben::mo(&pdf, &a)?, &Ben::mo(&pdf, &b)?, &|| false, &|_, _| {})?;
+            for m in &k.muc {
+                println!("{} | {} | {}", m.nhan_trang(), m.chu_a, m.chu_b);
+            }
+            println!("{} chỗ khác, {} cặp trang so theo hình, {:.1} giây", k.muc.len(), k.theo_hinh, bd.elapsed().as_secs_f32());
+            k.ban_doi_chieu.luu(&ra, &[&a, &b])
         }
         Viec::Ocr { tep, ra, dpi, luong, anh } => ocr(tep, ra, dpi, luong, anh),
     }

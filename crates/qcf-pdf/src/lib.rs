@@ -8,6 +8,7 @@ use std::{collections::HashMap, os::raw::{c_int, c_ulong, c_void}, path::Path, p
 
 mod ffi;
 pub mod sua;
+mod tia;
 use ffi::{GhiTep, Ham, MaTran, P};
 
 pub type Hop = [f32; 4];
@@ -458,6 +459,92 @@ impl TaiLieu {
         let mut m = self.pdf.moi();
         m.chen_trang(self, ds, 0)?;
         Ok(m)
+    }
+
+    /// Vẽ ghi chú và ô nhập liệu thẳng vào nội dung trang rồi bỏ chúng. `chi_o_nhap`: chỉ làm ở trang có ô nhập liệu.
+    fn lam_phang(&self, chi_o_nhap: bool) -> Result<()> {
+        for i in 0..self.so_trang() {
+            let _g = self.pdf.giu();
+            let t = self.trang(i)?;
+            let f = self.h();
+            unsafe {
+                let co = (0..(f.FPDFPage_GetAnnotCount)(t.p)).any(|k| {
+                    let a = (f.FPDFPage_GetAnnot)(t.p, k);
+                    let o = !chi_o_nhap || (f.FPDFAnnot_GetSubtype)(a) == 20;
+                    (f.FPDFPage_CloseAnnot)(a);
+                    o
+                });
+                if co && (f.FPDFPage_Flatten)(t.p, 0) == 0 {
+                    bail!("Không gộp được ghi chú vào trang {}", i + 1);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Tài liệu mới, trong đó trang `i` chỉ còn là tấm ảnh `anh`. Không phần nào của trang cũ được chép sang:
+    /// chữ, ảnh gốc, ghi chú, và cả mục lục, thuộc tính, file đính kèm của tài liệu, vì chúng có thể lặp lại chữ trên trang.
+    pub fn thay_bang_anh(&self, i: usize, anh: &RgbImage) -> Result<TaiLieu> {
+        let (rong, cao) = self.co_trang(i)?;
+        let n = self.so_trang();
+        // Các ô nhập liệu cùng biểu mẫu trỏ tới nhau, chép một ô có thể kéo theo ô trên trang bị xóa
+        let nguon = self.pdf.tu_byte(self.thanh_byte()?)?;
+        nguon.lam_phang(true)?;
+        let nguon = self.pdf.tu_byte(nguon.thanh_byte()?)?;
+        let mut m = self.pdf.moi();
+        let (truoc, sau): (Vec<usize>, Vec<usize>) = ((0..i).collect(), (i + 1..n).collect());
+        if !truoc.is_empty() {
+            m.chen_trang(&nguon, &truoc, 0)?;
+        }
+        m.trang_moi(i, rong, cao)?;
+        m.them_anh_nen(i, anh, [0.0, 0.0, rong, cao])?;
+        if !sau.is_empty() {
+            m.chen_trang(&nguon, &sau, i + 1)?;
+        }
+        self.pdf.tu_byte(tia::tia(&m.thanh_byte()?)?)
+    }
+
+    /// Đặt trang của hai tài liệu cạnh nhau, mỗi cặp một trang cỡ `rong` x `cao`. Trang thiếu ở một bên để trống.
+    pub fn ghep_doi(a: &TaiLieu, b: &TaiLieu, rong: f32, cao: f32) -> Result<TaiLieu> {
+        let pdf = a.pdf.clone();
+        let phang = |t: &TaiLieu| -> Result<TaiLieu> {
+            let m = pdf.tu_byte(t.thanh_byte()?)?;
+            m.lam_phang(false)?;
+            pdf.tu_byte(m.thanh_byte()?)
+        };
+        let ben = [phang(a)?, phang(b)?];
+        let mut xen = pdf.moi();
+        for i in 0..a.so_trang().max(b.so_trang()) {
+            for (k, t) in ben.iter().enumerate() {
+                let vt = i * 2 + k;
+                if i < t.so_trang() {
+                    xen.chen_trang(t, &[i], vt)?;
+                } else {
+                    let (w, h) = ben[1 - k].co_trang(i)?;
+                    xen.trang_moi(vt, w, h)?;
+                }
+            }
+        }
+        let _g = pdf.giu();
+        let doc = unsafe { (pdf.h().FPDF_ImportNPagesToOne)(xen.doc, rong, cao, 2, 1) };
+        if doc.is_null() {
+            bail!("Không ghép được trang của hai file");
+        }
+        drop(_g);
+        Ok(TaiLieu { pdf, doc, _du_lieu: None, font: HashMap::new() })
+    }
+
+    /// Thêm một trang trống vào vị trí `i`.
+    pub fn trang_moi(&mut self, i: usize, rong: f32, cao: f32) -> Result<()> {
+        let _g = self.pdf.giu();
+        unsafe {
+            let p = (self.h().FPDFPage_New)(self.doc, i as c_int, rong as f64, cao as f64);
+            if p.is_null() {
+                bail!("Không tạo được trang");
+            }
+            (self.h().FPDF_ClosePage)(p);
+        }
+        Ok(())
     }
 
     pub(crate) fn sinh_noi_dung(&self, t: &Trang) -> Result<()> {

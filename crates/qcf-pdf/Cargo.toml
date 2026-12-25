@@ -9,3 +9,4 @@ publish.workspace = true
 anyhow.workspace = true
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
 libloading = "0.8"
+lopdf = { version = "0.48.0", default-features = false }

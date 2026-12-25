@@ -20,6 +20,11 @@ SỬA PDF
 Bấm Sửa rồi chọn kiểu sửa, sau đó bấm vào chỗ cần sửa trên trang.
 Trên bản quét, app che chữ cũ và viết chữ mới lên trên; ảnh gốc vẫn nằm bên dưới lớp che.
 Vì vậy KHÔNG dùng "Che một vùng" để giấu thông tin mật.
+Muốn giấu thông tin mật, chọn "Xóa hẳn một vùng" rồi kéo chuột quanh chỗ cần xóa, sau đó bấm Lưu:
+- Vùng đó thành màu đen, ảnh và chữ bên dưới bị xóa khỏi file mới. Cả trang đó trở thành ảnh nên file nặng hơn.
+- File gốc vẫn còn thông tin. Chỉ gửi đi file mới.
+- Chữ ký số, mục lục, file đính kèm của tài liệu cũng bị bỏ khỏi file mới.
+- Thông tin có thể còn ở trang khác hoặc trong tên file. App chỉ báo được chỗ đã có chữ, trang quét chưa OCR phải tự xem.
 Ctrl+Z để hoàn tác, tối đa 10 bước.
 
 QUẢN LÝ TRANG
@@ -30,6 +35,17 @@ Bấm Xuất:
 - Excel, Word, TXT: chỗ chưa soát được tô vàng trong Excel và Word.
 - Trích thông tin lô: tên hàng, số lô, ngày, nhà sản xuất ra một dòng Excel. Phải xác nhận từng trường.
 - So kết quả với giới hạn: báo dòng nằm ngoài giới hạn. Dòng nào app không chắc sẽ ghi "Tự xem".
+
+TÌM TRONG NHIỀU FILE
+Bấm Công cụ, chọn Tìm trong nhiều file, chọn thư mục, gõ chữ cần tìm rồi bấm Tìm.
+Bấm đúp vào một dòng kết quả để mở đúng trang đó.
+Trang quét chưa OCR thì không tìm được. App liệt kê các file này ở cuối; OCR rồi lưu lại là tìm được.
+
+SO SÁNH HAI FILE PDF
+Mở bản thứ nhất, bấm Công cụ, chọn So sánh với file khác, rồi chọn bản thứ hai.
+App tạo một PDF mới: đầu file là danh sách chỗ khác, sau đó là hai bản đặt cạnh nhau có tô màu.
+Trang đã có chữ được so theo chữ, trang quét chưa OCR được so theo hình.
+Kết quả chỉ tương đối: có thể sót hoặc báo thừa, nhất là với bản quét. Hãy đối chiếu lại với bản gốc.
 
 TỪ ĐIỂN RIÊNG
 Bấm chuột phải vào trang, chọn Từ điển riêng. Mỗi dòng một tên nguyên liệu hoặc nhà cung cấp.

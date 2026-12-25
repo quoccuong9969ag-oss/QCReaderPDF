@@ -1,5 +1,11 @@
 # Thay đổi
 
+## 1.3.0 - 2026-12-25
+- Thêm "Xóa hẳn một vùng (thông tin mật)" trong Sửa: xóa cả ảnh lẫn chữ của vùng chọn, không khôi phục được từ file mới. App báo nếu mã số vừa xóa còn ở chỗ khác trong file.
+- Thêm "Tìm trong nhiều file" trong Công cụ: tìm một thư mục và các thư mục con, gõ không dấu cũng ra chữ có dấu. App liệt kê file còn trang quét chưa OCR.
+- Thêm "So sánh với file khác" trong Công cụ: tạo PDF đặt hai bản cạnh nhau, tô chỗ khác nhau. Kết quả chỉ tương đối.
+- Ô Tìm (Ctrl+F) cũng nhận chữ gõ không dấu.
+
 ## 1.2.0 - 2026-12-25
 - Đổi tên app thành QCReaderPDF. Từ điển riêng của bản cũ được chép sang tự động, file cũ giữ nguyên. PDF do bản cũ lưu vẫn mở lại được đủ kết quả.
 - OCR nhanh hơn khoảng 25% khi giả lập máy 2 nhân, RAM khi đọc giảm từ khoảng 550 xuống 430 MB. Chữ đọc được và chỗ tô vàng giữ như 1.1.1.

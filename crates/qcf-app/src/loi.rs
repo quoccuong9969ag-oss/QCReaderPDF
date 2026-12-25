@@ -1,7 +1,7 @@
 //! Trạng thái tài liệu đang mở và mọi thao tác, không dính tới cửa sổ. Tọa độ trang tính bằng điểm (1/72 inch).
 use anyhow::{bail, Context, Result};
 use image::RgbImage;
-use qcf_export::{bo_cuc, qc, trang as doc_trang, Khoi};
+use qcf_export::{bo_cuc, qc, so_sanh::Ben, tim::Kim, trang as doc_trang, Khoi};
 use qcf_ocr::{chu::TuDien, Hop, KetQuaTrang, Tu};
 use qcf_pdf::{sua::{DoanSua, Kieu}, Pdf, TaiLieu};
 use std::path::{Path, PathBuf};
@@ -49,6 +49,7 @@ pub enum CheDo {
     ThemChu,
     ThemAnh,
     Che,
+    XoaVung,
 }
 
 /// Chỗ đang sửa, để ô nhập liệu trên màn hình biết đặt ở đâu.
@@ -491,12 +492,11 @@ impl Loi {
 
     /// Tìm và nhảy tới kết quả đầu tiên từ chỗ đang xem. Trả về (thứ tự, tổng số).
     pub fn tim(&mut self, s: &str) -> Result<(usize, usize)> {
-        let q: Vec<String> = s.to_lowercase().split_whitespace().map(String::from).collect();
-        if q.is_empty() || self.trang.is_empty() {
+        let Some(kim) = Kim::moi(s).filter(|_| !self.trang.is_empty()) else {
             self.tim.clear();
             self.tim_chu.clear();
             return Ok((0, 0));
-        }
+        };
         if self.tim_chu == s && !self.tim.is_empty() {
             self.tim_vt = (self.tim_vt + 1) % self.tim.len();
         } else {
@@ -510,22 +510,8 @@ impl Loi {
                     _ => None,
                 };
                 let k = an.as_ref().or(self.trang[i].kq.as_ref()).unwrap();
-                // Tìm trong chuỗi nối mọi từ, để cụm từ vắt qua hai dòng vẫn thấy
-                let tu: Vec<String> = k.tu.iter().map(|w| w.c.to_lowercase()).collect();
-                let mut dau = vec![];
-                let mut ca = String::new();
-                for t in &tu {
-                    dau.push(ca.len());
-                    ca.push_str(t);
-                    ca.push(' ');
-                }
-                let kim = q.join(" ");
-                let mut tu_vt = 0;
-                while let Some(p) = ca[tu_vt..].find(&kim) {
-                    let (a, b) = (tu_vt + p, tu_vt + p + kim.len());
-                    let trong = (0..tu.len()).filter(|&j| dau[j] < b && dau[j] + tu[j].len() > a);
-                    self.tim.push((i, trong.map(|j| k.tu[j].hop).collect()));
-                    tu_vt = b;
+                for c in kim.tim(k.tu.iter().map(|w| w.c.as_str())) {
+                    self.tim.push((i, k.tu[c].iter().map(|w| w.hop).collect()));
                 }
             }
             let d = self.trang_dang_xem();
@@ -536,6 +522,33 @@ impl Loi {
             return Ok((self.tim_vt + 1, self.tim.len()));
         }
         Ok((0, 0))
+    }
+
+    /// Tìm rồi nhảy tới kết quả đầu tiên kể từ trang `i`.
+    pub fn tim_tu_trang(&mut self, s: &str, i: usize) -> Result<(usize, usize)> {
+        self.tim.clear();
+        self.toi_trang(i);
+        self.tim(s)?;
+        if let Some(n) = self.tim.iter().position(|t| t.0 >= i) {
+            self.tim_vt = n;
+            let (i, h) = self.tim[n].clone();
+            self.toi_trang(i);
+            self.hien_hop(i, h[0]);
+        }
+        Ok((self.tim_vt + 1, self.tim.len()))
+    }
+
+    // ---- So sánh ----
+
+    /// Hai bên để so: tài liệu đang mở (kể cả phần vừa sửa, vừa OCR) và file `p`.
+    pub fn hai_ben(&mut self, p: &Path) -> Result<(Ben, Ben)> {
+        for i in 0..self.trang.len() {
+            self.nap_chu(i)?;
+        }
+        let ten = self.nguon.first().and_then(|p| p.file_name()).unwrap_or_default().to_string_lossy().to_string();
+        let a = Ben { tl: self.pdf.tu_byte(self.tl.as_ref().context("Chưa mở file nào")?.thanh_byte()?)?, kq: self.trang.iter().map(|t| t.kq.clone()).collect(), ten };
+        let b = Ben::moi(self.nap(p)?, p.file_name().unwrap_or_default().to_string_lossy().into())?;
+        Ok((a, b))
     }
 
     // ---- Soát ----
@@ -973,6 +986,52 @@ impl Loi {
         })
     }
 
+    /// Xóa hẳn mọi thứ trong vùng: điểm ảnh, chữ, chữ OCR. Trang trở thành ảnh, chữ ngoài vùng vẫn tìm được.
+    /// Trả về chữ vừa xóa mà vẫn còn ở chỗ khác trong tài liệu, kèm số chỗ.
+    pub fn xoa_vung(&mut self, i: usize, h: Hop) -> Result<Vec<(String, usize)>> {
+        let mut mat: Vec<String> = vec![];
+        self.lam(|s| {
+            let t = s.tl.as_ref().unwrap();
+            let kq = if s.trang[i].ocr {
+                s.trang[i].kq.clone()
+            } else if doc_trang::can_ocr(t, i)? {
+                None
+            } else {
+                // Trang chữ thật sắp thành ảnh: giữ lại chữ và bảng dưới dạng kết quả đã đọc
+                let mut k = doc_trang::lay_chu(t, i, &s.td)?;
+                doc_trang::them_bang(t, i, &mut k)?;
+                k.tu.iter_mut().for_each(|w| (w.so_lieu, w.goi_y) = (false, None));
+                Some(k)
+            };
+            let m = t.xoa_vung(i, h)?;
+            s.tl = Some(m);
+            let kq = kq.map(|mut k| {
+                mat = k.tu.iter().filter(|w| cham(h, w.hop)).map(|w| w.c.clone()).collect();
+                k.tu.retain(|w| !cham(h, w.hop));
+                k.canh_bao.retain(|c| !cham(h, *c));
+                k
+            });
+            // Mã mới: kết quả OCR đang chạy dở của trang cũ không được đưa chữ đã xóa trở lại
+            s.ma_moi += 1;
+            let c = &s.trang[i];
+            s.trang[i] = TrangMo { ma: s.ma_moi, rong: c.rong, cao: c.cao, ocr: kq.is_some(), kq, co_bang: false };
+            s.soat = None;
+            Ok(())
+        })?;
+        // Cả cụm vừa xóa, và từng mã số trong đó: từ thường lặp lại khắp nơi nên không báo
+        let mut hoi: Vec<String> = mat.iter().map(|c| c.trim_matches(|c: char| !c.is_alphanumeric()).to_string()).filter(|c| c.chars().count() >= 4 && c.chars().any(|c| c.is_ascii_digit())).collect();
+        if mat.len() > 1 {
+            hoi.push(mat.join(" "));
+        }
+        hoi.sort();
+        hoi.dedup();
+        for k in 0..self.trang.len() {
+            self.nap_chu(k)?;
+        }
+        let dem = |c: &str| Kim::moi(c).map_or(0, |kim| self.trang.iter().filter_map(|t| t.kq.as_ref()).map(|k| kim.tim(k.tu.iter().map(|w| w.c.as_str())).len()).sum());
+        Ok(hoi.into_iter().map(|c| (dem(&c), c)).filter(|c| c.0 > 0).map(|(n, c)| (c, n)).collect())
+    }
+
     pub fn them_anh(&mut self, i: usize, p: &Path, mut h: Hop) -> Result<()> {
         let a = mo_anh(p)?;
         // Giữ đúng tỉ lệ ảnh trong khung đã kéo
@@ -997,6 +1056,11 @@ impl Loi {
 
 pub fn trong(h: Hop, x: f32, y: f32) -> bool {
     x >= h[0] && x <= h[2] && y >= h[1] && y <= h[3]
+}
+/// Từ có phần đáng kể nằm trong vùng. Lấn nhẹ theo chiều đứng là dòng kề bên, không tính.
+fn cham(v: Hop, w: Hop) -> bool {
+    let phu = |a: usize| w[a + 2].min(v[a + 2]) - w[a].max(v[a]);
+    phu(0) > 0.3 && phu(1) > (w[3] - w[1]) * 0.15
 }
 fn noi_hop(h: Hop, n: f32) -> Hop {
     [h[0] - n, h[1] - n, h[2] + n, h[3] + n]
@@ -1095,6 +1159,50 @@ mod kiem {
         assert_eq!(std::fs::read_to_string(noi_tu_dien(Some(hs.clone()), &canh)).unwrap(), "đã sửa");
         assert!(hs.join("QCFineReaderPDF/tu_dien.txt").exists());
         assert_eq!(noi_tu_dien(None, &canh), canh.join("tu_dien.txt"));
+    }
+
+    #[test]
+    fn xoa_vung_bo_ca_ket_qua_ocr() {
+        let (mut l, p) = mo_mau("xoavung");
+        let ma = l.trang[1].ma;
+        l.nhan_kq(ma, kq(&[("Mã", false), ("BIMAT7,", false)]));
+        let ma = l.trang[0].ma;
+        l.nhan_kq(ma, kq(&[("Lương", false), ("BIMAT7", true), ("tháng", false)]));
+        // Từ thứ hai ở x 132 đến 182; vùng chỉ chạm một phần từ
+        let con = l.xoa_vung(0, [150.0, 85.0, 181.0, 108.0]).unwrap();
+        assert_eq!(con, [("BIMAT7".to_string(), 1)], "phải báo trang khác còn chữ này");
+        let c = |l: &Loi| l.trang[0].kq.as_ref().unwrap().tu.iter().map(|w| w.c.clone()).collect::<Vec<_>>();
+        assert_eq!(c(&l), ["Lương", "tháng"]);
+        // OCR đang chạy dở trả kết quả của trang cũ: phải bỏ qua
+        l.nhan_kq(ma, kq(&[("BIMAT", false)]));
+        assert_eq!(c(&l), ["Lương", "tháng"]);
+        let q = p.with_file_name("Đã xóa.pdf");
+        l.luu(&q).unwrap();
+        let mut m = Loi::moi(pdf(), p.with_file_name("tu_dien.txt"));
+        m.mo(&q).unwrap();
+        assert_eq!(c(&m), ["Lương", "tháng"]);
+        assert_eq!((m.tim("bimat").unwrap().1, m.tim("luong").unwrap().1), (1, 1));
+        assert!(l.hoan_tac().unwrap());
+        assert_eq!(c(&l).len(), 3);
+    }
+
+    #[test]
+    fn so_voi_file_khac() {
+        let (mut l, p) = mo_mau("sosanh");
+        for (i, s) in [(0, "0,9"), (1, "đạt")] {
+            let ma = l.trang[i].ma;
+            l.nhan_kq(ma, kq(&[("Độ", false), ("ẩm", false), (s, false)]));
+        }
+        let q = p.with_file_name("Bản hai.pdf");
+        l.luu(&q).unwrap();
+        let ma = l.trang[0].ma;
+        l.nhan_kq(ma, kq(&[("Độ", false), ("ẩm", false), ("0,8", false)]));
+        let (a, b) = l.hai_ben(&q).unwrap();
+        let k = qcf_export::so_sanh::so_sanh(&a, &b, &|| false, &|_, _| {}).unwrap();
+        assert_eq!(k.muc.iter().map(|m| (m.chu_a.as_str(), m.chu_b.as_str())).collect::<Vec<_>>(), [("0,8", "0,9")]);
+        // File gốc chưa OCR: so theo hình
+        let (_, b) = l.hai_ben(&p).unwrap();
+        assert_eq!(b.chua_ocr(), 2);
     }
 
     #[test]

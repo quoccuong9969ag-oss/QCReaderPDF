@@ -26,7 +26,10 @@ v1.1.0 trên máy i3-7020U, 8 GB, Windows 10: 18 đến 23 giây mỗi trang, RA
 ## Giới hạn đã biết
 
 - Hai bộ đọc chữ vẫn có thể cùng đọc sai một chỗ. Phải đối chiếu số liệu quan trọng với bản gốc.
-- "Che một vùng" không xóa ảnh quét bên dưới, không dùng để giấu thông tin mật.
+- "Che một vùng" không xóa ảnh quét bên dưới. Muốn giấu thông tin mật phải dùng "Xóa hẳn một vùng".
+- "Xóa hẳn một vùng" biến cả trang thành ảnh và bỏ chữ ký số, mục lục, file đính kèm khỏi file mới.
+- So sánh hai file chỉ tương đối: với bản quét, có thể sót chỗ bị xóa hoặc đổi nhỏ.
+- Tìm trong nhiều file không thấy chữ ở trang quét chưa OCR.
 - Trọng số VietOCR không có giấy phép riêng, cần làm rõ trước khi chia sẻ công khai.
 
 ## Build

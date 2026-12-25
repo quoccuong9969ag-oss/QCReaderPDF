@@ -4,6 +4,19 @@
 > chỉ cài đặt trên máy bản final". Không còn điểm dừng giữa các giai đoạn.
 > Bản lưu bền: `/mnt/project-files/qcfinereader/` (sao_luu, goi_goc, mau).
 
+## v1.3.0: xóa vùng mật, tìm nhiều file, so sánh (25/12/2026)
+
+Cường viết: "học hỏi 3 mục đầu, riêng mục So sánh hai PDF chỉ cần chính xác tương đối" (ý tưởng từ Paperbat, mã tự viết).
+
+- Xóa vùng: dựng trang thành ảnh, tô đen, ghép tài liệu sang PDF mới; `tia.rs` (dùng lopdf, giấy phép MIT) bỏ ảnh, mẫu và thuộc tính mà không trang nào còn vẽ, vì PDFium giữ lại chúng qua bảng tài nguyên dùng chung.
+  Thử với PDF giấu một chữ ở 11 chỗ (chữ, ActualText, mẫu, điểm ảnh, ghi chú, ô nhập, mô tả, mục lục, tiêu đề, đính kèm): sau khi xóa không còn chỗ nào.
+  Các trang còn lại của 5 file mẫu nhiều trang vẽ ra giống từng điểm ảnh, trừ khung chữ ký số được vẽ luôn vào trang.
+  Trên chính gói 1.3.0 (Wine): OCR bản quét COA, xóa một số đơn hàng, lưu; giải mã cả phần kết quả OCR lưu kèm thì không còn số đó, chỗ tô vàng khác giữ nguyên.
+- File nặng hơn: ví dụ COA chữ 2 trang từ 107 lên 863 KB khi xóa ở trang 1.
+- So sánh: có chữ thì so từ (Myers), không thì so hình sau khi căn nghiêng và lệch.
+  Bản quét giả lập (nghiêng, lệch, nhiễu): 4/4 cặp giống nhau báo 0 chỗ khác; tìm ra chữ thêm 4/4, chữ bị xóa 3/4. Chưa thử với hai bản quét thật của cùng một tài liệu.
+- Giao diện (Wine): xóa vùng, hoàn tác, cảnh báo còn chữ, tìm thư mục, mở kết quả, so sánh đều chạy đúng.
+
 ## v1.2.0: tối ưu tốc độ, đổi tên (25/12/2026)
 
 Cường viết: "Review code lại 1 lần nữa, tối ưu code nhẹ và nhanh nhất có thể, có thể đề xuất những thành phần gây chậm", rồi "đổi tên dự án và app thành QCReaderPDF".

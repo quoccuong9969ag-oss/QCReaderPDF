@@ -219,3 +219,40 @@ fn du_lieu_kem_dai_khong_bi_cat() {
     let t2 = pdf().tu_byte(t.thanh_byte().unwrap()).unwrap();
     assert!(t2.du_lieu_kem(0).unwrap().unwrap() == kem);
 }
+
+#[test]
+fn xoa_vung_khong_con_dau_vet() {
+    // Trang giữa: ảnh quét nhiều màu, chữ thật và lớp chữ ẩn cùng nằm trong vùng xóa
+    let mut t = mau(3);
+    let anh = RgbImage::from_fn(800, 600, |x, y| Rgb([(x / 4) as u8, (y / 3) as u8, ((x + y) / 6) as u8]));
+    t.them_anh(1, &anh, [60.0, 150.0, 460.0, 450.0]).unwrap();
+    t.dat_lop_chu(1, &[TuPdf { c: "BIMAT".into(), hop: [100.0, 200.0, 140.0, 212.0] }], b"kem BIMAT").unwrap();
+    let truoc = t.ve_trang(1, 72.0).unwrap();
+    let vung = [90.0, 80.0, 200.0, 220.0];
+    let m = mo_lai(&t.xoa_vung(1, vung).unwrap());
+    assert_eq!((m.so_trang(), chu(&m, 0), chu(&m, 1), chu(&m, 2)), (3, "Trang số 0".into(), "".into(), "Trang số 2".into()));
+    assert!(m.du_lieu_kem(1).unwrap().is_none());
+    let sau = m.ve_trang(1, 72.0).unwrap();
+    for (x, y, p) in sau.enumerate_pixels() {
+        let (fx, fy) = (x as f32, y as f32);
+        if fx > 91.0 && fx < 198.0 && fy > 81.0 && fy < 218.0 {
+            assert!(p.0.iter().all(|v| *v < 12), "{x},{y}: {p:?}");
+        } else if (fx < 87.0 || fx > 203.0 || fy < 77.0 || fy > 223.0) && ![59, 60, 459, 460].contains(&x) && ![149, 150, 449, 450].contains(&y) {
+            // Bỏ qua mép ảnh, nơi hai lần vẽ làm tròn khác nhau
+            assert!(p.0.iter().zip(truoc.get_pixel(x, y).0).all(|(a, b)| a.abs_diff(b) < 70), "{x},{y}: {p:?} {:?}", truoc.get_pixel(x, y));
+        }
+    }
+    let (a, b) = (m.co_trang(1).unwrap(), t.co_trang(1).unwrap());
+    assert!((a.0 - b.0).abs() < 0.1 && (a.1 - b.1).abs() < 0.1);
+}
+
+#[test]
+fn xoa_vung_tren_trang_xoay() {
+    let mut t = mau(1);
+    t.xoay_trang(&[0], 1).unwrap();
+    let w = t.dong_tu(0).unwrap()[0][0].hop;
+    let m = t.xoa_vung(0, w).unwrap();
+    assert_eq!(m.co_trang(0).unwrap(), t.co_trang(0).unwrap());
+    let a = m.ve_trang(0, 72.0).unwrap();
+    assert!(a.get_pixel(((w[0] + w[2]) / 2.0) as u32, ((w[1] + w[3]) / 2.0) as u32).0[0] < 12);
+}
