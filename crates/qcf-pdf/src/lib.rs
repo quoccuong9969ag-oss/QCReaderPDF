@@ -54,12 +54,12 @@ impl Pdf {
                 _ => "PDFium không mở được file",
             });
         }
-        Ok(TaiLieu { pdf: self.clone(), doc, _du_lieu: Some(d), font: HashMap::new() })
+        Ok(TaiLieu::boc(self, doc, Some(d)))
     }
 
     pub fn moi(&self) -> TaiLieu {
         let _g = self.giu();
-        TaiLieu { pdf: self.clone(), doc: unsafe { (self.h().FPDF_CreateNewDocument)() }, _du_lieu: None, font: HashMap::new() }
+        TaiLieu::boc(self, unsafe { (self.h().FPDF_CreateNewDocument)() }, None)
     }
 }
 
@@ -87,24 +87,52 @@ pub enum LopChu {
     Hong,
 }
 
+/// Tài liệu PDFium đang mở; đóng khi không còn ai dùng.
+struct Doc {
+    pdf: Pdf,
+    doc: P,
+    /// PDFium đọc thẳng từ vùng nhớ này nên phải giữ tới khi đóng.
+    _du_lieu: Option<Arc<Vec<u8>>>,
+}
+unsafe impl Send for Doc {}
+unsafe impl Sync for Doc {}
+
+impl Drop for Doc {
+    fn drop(&mut self) {
+        let _g = self.pdf.giu();
+        unsafe { (self.pdf.h().FPDF_CloseDocument)(self.doc) };
+    }
+}
+
 pub struct TaiLieu {
     pub(crate) pdf: Pdf,
     pub(crate) doc: P,
-    /// PDFium đọc thẳng từ vùng nhớ này nên phải giữ tới khi đóng.
-    _du_lieu: Option<Arc<Vec<u8>>>,
     pub(crate) font: HashMap<usize, P>,
+    /// Bỏ sau cùng: tài liệu phải còn mở khi đóng font.
+    giu: Arc<Doc>,
 }
 unsafe impl Send for TaiLieu {}
 
 impl Drop for TaiLieu {
     fn drop(&mut self) {
         let _g = self.pdf.giu();
-        unsafe {
-            for f in self.font.values() {
-                (self.pdf.h().FPDFFont_Close)(*f);
-            }
-            (self.pdf.h().FPDF_CloseDocument)(self.doc);
+        for f in self.font.values() {
+            unsafe { (self.pdf.h().FPDFFont_Close)(*f) };
         }
+    }
+}
+
+/// Cùng một tài liệu đang mở nhưng chỉ đọc, để luồng khác vẽ trang và lấy chữ.
+/// An toàn khi bản chính đang bị sửa: mỗi lời gọi giữ khóa PDFium từ đầu tới cuối và không giữ trang nào giữa hai lần gọi.
+/// Người gọi phải tự bỏ kết quả nếu tài liệu đã đổi trong lúc đó.
+pub struct BanDoc(TaiLieu);
+// An toàn: mọi hàm nhận &TaiLieu đều giữ khóa PDFium trước khi chạm vào con trỏ
+unsafe impl Sync for BanDoc {}
+
+impl std::ops::Deref for BanDoc {
+    type Target = TaiLieu;
+    fn deref(&self) -> &TaiLieu {
+        &self.0
     }
 }
 
@@ -157,6 +185,14 @@ extern "C" fn ghi_khoi(t: *mut GhiTep, d: *const c_void, n: c_ulong) -> c_int {
 }
 
 impl TaiLieu {
+    fn boc(pdf: &Pdf, doc: P, du_lieu: Option<Arc<Vec<u8>>>) -> Self {
+        Self { pdf: pdf.clone(), doc, font: HashMap::new(), giu: Arc::new(Doc { pdf: pdf.clone(), doc, _du_lieu: du_lieu }) }
+    }
+
+    pub fn ban_doc(&self) -> BanDoc {
+        BanDoc(Self { pdf: self.pdf.clone(), doc: self.doc, font: HashMap::new(), giu: self.giu.clone() })
+    }
+
     pub(crate) fn h(&self) -> &Ham {
         self.pdf.h()
     }
@@ -531,7 +567,7 @@ impl TaiLieu {
             bail!("Không ghép được trang của hai file");
         }
         drop(_g);
-        Ok(TaiLieu { pdf, doc, _du_lieu: None, font: HashMap::new() })
+        Ok(TaiLieu::boc(&pdf, doc, None))
     }
 
     /// Thêm một trang trống vào vị trí `i`.

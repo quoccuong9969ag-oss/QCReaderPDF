@@ -3,7 +3,7 @@
 //! Mọi hàm ở đây chạy trên luồng giao diện. Hộp thoại của Windows bơm tin nhắn trong lúc chờ, nên các hàm
 //! không giữ tham chiếu tới `App` qua lời gọi hộp thoại mà lấy lại sau đó.
 use crate::doc_nen::{DocNen, Tin, Viec};
-use crate::loi::{la_anh, CheDo, Loi};
+use crate::loi::{CheDo, Loi};
 use crate::viec_phu::{TinPhu, ViecPhu};
 use qcf_export::{qc, so_sanh::KetQuaSo, tim::{Kim, Thay, TongKet}};
 use std::{cell::Cell, ffi::OsStr, os::windows::ffi::{OsStrExt, OsStringExt}, path::{Path, PathBuf}, ptr::{null, null_mut}};
@@ -32,6 +32,7 @@ const TIN_OCR: u32 = WM_APP + 1;
 const TIN_MO: u32 = WM_APP + 2;
 const TIN_PHU: u32 = WM_APP + 3;
 const TIN_KQ_TIM: u32 = WM_APP + 4;
+const TIN_NEN: u32 = WM_APP + 5;
 
 // Số hiệu lệnh
 const MO: usize = 100;
@@ -126,7 +127,6 @@ struct App {
     lo_tt: Option<qc::ThongTinLo>,
     da_luu: Option<PathBuf>,
     keo: Option<(usize, f32, f32)>,
-    anh_nho: Vec<(u32, u32, u32, Vec<u8>)>,
     loi_nhan: String,
 }
 
@@ -182,6 +182,11 @@ fn hop_bao(s: &str, kieu: u32) -> i32 {
 }
 fn bao_loi(e: impl std::fmt::Display) {
     hop_bao(&e.to_string(), MB_OK | MB_ICONWARNING);
+    // Thao tác hỏng cũng hủy các hình đang vẽ dở: gọi vẽ lại
+    if let Some(a) = app() {
+        ve_lai(a.xem);
+        ve_lai(a.ds);
+    }
 }
 
 // ---- Hộp thoại chọn file ----
@@ -285,8 +290,10 @@ pub fn chay() {
         });
         let a = Box::new(App {
             phu, tn: vec![], tn_goc: None, tn_chu: String::new(), tn_kq: vec![], so_voi: PathBuf::new(),
-            l: Loi::moi(pdf, crate::loi::noi_tu_dien(std::env::var_os("APPDATA").map(PathBuf::from), &canh)), ocr, chinh, xem: null_mut(), khung: null_mut(), ds: null_mut(), tim: null_mut(), trang_thai: null_mut(), nut: vec![], sua: null_mut(),
-            soat: vec![], lo: vec![], kiem: null_mut(), kiem_nhan: null_mut(), font: null_mut(), dpi, kieu_khung: Khung::An, hien_cot: false, lo_tt: None, da_luu: None, keo: None, anh_nho: vec![],
+            l: Loi::moi(pdf, crate::loi::noi_tu_dien(std::env::var_os("APPDATA").map(PathBuf::from), &canh), move || {
+                PostMessageW(bao as HWND, TIN_NEN, 0, 0);
+            }), ocr, chinh, xem: null_mut(), khung: null_mut(), ds: null_mut(), tim: null_mut(), trang_thai: null_mut(), nut: vec![], sua: null_mut(),
+            soat: vec![], lo: vec![], kiem: null_mut(), kiem_nhan: null_mut(), font: null_mut(), dpi, kieu_khung: Khung::An, hien_cot: false, lo_tt: None, da_luu: None, keo: None,
             loi_nhan: "Bấm Mở hoặc kéo file PDF vào cửa sổ".into(),
         });
         APP.with(|p| p.set(Box::into_raw(a)));
@@ -660,7 +667,6 @@ impl App {
         match self.l.xong_sua(&chu) {
             Ok(n) => {
                 self.dong_o_sua();
-                self.anh_nho.clear();
                 self.cap_nhat();
                 ve_lai(self.ds);
                 unsafe { SetFocus(self.xem) };
@@ -676,7 +682,6 @@ impl App {
     }
 
     fn sau_khi_sua(&mut self, chon: &[usize]) {
-        self.anh_nho.clear();
         self.nap_cot(chon);
         self.cap_nhat();
     }
@@ -770,6 +775,69 @@ impl App {
         self.them_kq_tim(hang(k.loi, "(không đọc được: hỏng, có mật khẩu hoặc không có quyền)"));
     }
 
+    /// Hiện những gì luồng nền vừa làm xong.
+    fn nhan_nen(&mut self) {
+        let m = self.l.nhan_nen();
+        if m.trang {
+            ve_lai(self.xem);
+        }
+        if m.soat {
+            ve_lai(self.khung);
+        }
+        if self.hien_cot {
+            for ma in m.nho {
+                if let Some(i) = self.l.trang.iter().position(|t| t.ma == ma) {
+                    unsafe {
+                        let mut r: RECT = std::mem::zeroed();
+                        if SendMessageW(self.ds, LB_GETITEMRECT, i, &mut r as *mut _ as LPARAM) != LB_ERR as isize {
+                            InvalidateRect(self.ds, &r, 0);
+                        }
+                    }
+                }
+            }
+        }
+        if m.tim {
+            self.bao_tim();
+            self.thanh_cuon();
+            ve_lai(self.xem);
+        }
+        // Không đè lên lời nhắn của việc người dùng vừa làm
+        if m.loai && self.loi_nhan.is_empty() {
+            self.bao_da_mo();
+        }
+    }
+
+    fn bao_da_mo(&mut self) {
+        let can = self.l.ds_can_ocr().len();
+        let soat = self.l.so_soat();
+        // Ảnh dưới 200 dpi dễ mất dấu chấm thập phân
+        let s = if let Some(d) = self.l.dpi_thap() {
+            format!("Ảnh quét chỉ khoảng {d} dpi, dễ đọc sai số và dấu chấm. Nên quét lại từ 300 dpi")
+        } else if can > 0 {
+            format!("{can} trang là bản quét. Bấm OCR để đọc chữ")
+        } else if soat > 0 {
+            format!("Mở lại file đã OCR, còn {soat} chỗ chưa soát. Bấm F8 để soát tiếp")
+        } else {
+            "File đã có sẵn chữ".into()
+        };
+        self.nhan(&s);
+    }
+
+    fn bao_tim(&mut self) {
+        let q = self.l.tim_chu.clone();
+        let (n, tong) = self.l.so_tim();
+        let s = match self.l.dang_tim() {
+            Some(k) => format!("Đang tìm… {k}/{} trang, thấy {tong} chỗ", self.l.trang.len()),
+            None if q.is_empty() => String::new(),
+            None if tong > 0 => format!("Tìm thấy {n}/{tong}. Enter: kết quả kế tiếp"),
+            None => {
+                let con = self.l.ds_can_ocr().len();
+                if con > 0 { format!("Không thấy \"{q}\". Còn {con} trang quét chưa OCR") } else { format!("Không thấy \"{q}\"") }
+            }
+        };
+        self.nhan(&s);
+    }
+
     fn nhan_tin(&mut self) {
         while let Ok(t) = self.ocr.nhan.try_recv() {
             match t {
@@ -848,10 +916,9 @@ fn mo_kq_tim(n: usize) {
     }
     let q = a.tn_chu.clone();
     dat_chu(a.tim, &q);
-    match a.l.tim_tu_trang(&q, t.trang) {
-        Ok((n, tong)) => a.nhan(&format!("Tìm thấy {n}/{tong}. F3: kết quả kế tiếp")),
-        Err(e) => bao_loi(e),
-    }
+    a.l.toi_trang(t.trang);
+    a.l.tim_nen(&q, Some(t.trang));
+    a.bao_tim();
     a.cap_nhat();
 }
 
@@ -923,36 +990,16 @@ fn mo_tep(p: &Path) {
                 a.kieu_khung = Khung::An;
             }
             a.loi_nhan = String::new();
-            a.anh_nho.clear();
             a.xep();
             a.l.vua_ngang();
             a.l.toi_trang(0);
             a.nap_cot(&[]);
-            let can = a.l.ds_can_ocr().len();
-            let soat = a.l.so_soat();
-            a.nhan(&if can > 0 {
-                format!("{can} trang là bản quét. Bấm OCR để đọc chữ")
-            } else if soat > 0 {
-                format!("Mở lại file đã OCR, còn {soat} chỗ chưa soát. Bấm F8 để soát tiếp")
-            } else {
-                "File đã có sẵn chữ".into()
-            });
             a.cap_nhat();
-            if la_anh(p) || can > 0 {
-                canh_bao_dpi(p);
-            }
+            // Lời nhắn về OCR hiện khi luồng nền xem xong các trang
+            a.nhan_nen();
         }
         Err(e) => bao_loi(format!("{e:#}")),
     }
-}
-
-/// Ảnh dưới 200 dpi dễ mất dấu chấm thập phân.
-fn canh_bao_dpi(p: &Path) {
-    let Some(a) = app() else { return };
-    if let Some(d) = a.l.dpi_thap() {
-        a.nhan(&format!("Ảnh quét chỉ khoảng {d} dpi, dễ đọc sai số và dấu chấm. Nên quét lại từ 300 dpi"));
-    }
-    let _ = p;
 }
 
 fn luu() {
@@ -1090,15 +1137,8 @@ fn thao_tac_trang(id: usize) {
 fn tim() {
     let Some(a) = app() else { return };
     let q = doc_chu(a.tim);
-    match a.l.tim(&q) {
-        Ok((0, _)) if q.trim().is_empty() => a.nhan(""),
-        Ok((0, _)) => {
-            let con = a.l.ds_can_ocr().len();
-            a.nhan(&if con > 0 { format!("Không thấy \"{q}\". Còn {con} trang quét chưa OCR") } else { format!("Không thấy \"{q}\"") });
-        }
-        Ok((n, tong)) => a.nhan(&format!("Tìm thấy {n}/{tong}. Enter: kết quả kế tiếp")),
-        Err(e) => bao_loi(e),
-    }
+    a.l.tim_nen(&q, None);
+    a.bao_tim();
     a.cap_nhat();
 }
 
@@ -1512,7 +1552,6 @@ unsafe extern "system" fn tt_chinh(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
         WM_DPICHANGED => {
             a.dpi = (wp & 0xFFFF) as i32;
             a.dat_font();
-            a.anh_nho.clear();
             let r = &*(lp as *const RECT);
             SetWindowPos(h, null_mut(), r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | SWP_NOACTIVATE);
         }
@@ -1546,6 +1585,7 @@ unsafe extern "system" fn tt_chinh(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
             mo_tep(&p);
         }
         TIN_OCR => a.nhan_tin(),
+        TIN_NEN => a.nhan_nen(),
         TIN_PHU => nhan_tin_phu(),
         TIN_KQ_TIM => mo_kq_tim(wp),
         WM_DRAWITEM => ve_muc_cot(&*(lp as *const DRAWITEMSTRUCT)),
@@ -1584,22 +1624,12 @@ unsafe fn ve_muc_cot(d: &DRAWITEMSTRUCT) {
     }
     let chon = d.itemState & ODS_SELECTED != 0;
     FillRect(d.hDC, &d.rcItem, GetSysColorBrush(if chon { COLOR_HIGHLIGHT } else { COLOR_WINDOW }));
-    let ma = a.l.trang[i].ma;
-    let rong = a.px(84) as u32;
-    if !a.anh_nho.iter().any(|x| x.0 == ma) {
-        if a.anh_nho.len() > 40 {
-            a.anh_nho.remove(0);
-        }
-        // Trang quá dài thì thu nhỏ theo chiều cao ô
-        let t = &a.l.trang[i];
-        let r = (rong as f32).min(a.px(122) as f32 * t.rong / t.cao) as u32;
-        if let Some((w, h, b)) = a.l.anh_nho(i, r.max(8)) {
-            a.anh_nho.push((ma, w, h, b));
-        }
-    }
+    // Trang quá dài thì thu nhỏ theo chiều cao ô
+    let t = &a.l.trang[i];
+    let rong = (a.px(84) as f32).min(a.px(122) as f32 * t.rong / t.cao) as u32;
     let giua = (d.rcItem.left + d.rcItem.right) / 2;
-    if let Some((_, w, h, b)) = a.anh_nho.iter().find(|x| x.0 == ma) {
-        ve_anh(d.hDC, giua - *w as i32 / 2, d.rcItem.top + a.px(5), *w as i32, *h as i32, *w as i32, *h as i32, b);
+    if let Some((w, h, b)) = a.l.anh_nho(i, rong.max(8)) {
+        ve_anh(d.hDC, giua - w as i32 / 2, d.rcItem.top + a.px(5), w as i32, h as i32, w as i32, h as i32, b);
     }
     let mut r = d.rcItem;
     r.top = r.bottom - a.px(21);
@@ -1629,7 +1659,7 @@ unsafe extern "system" fn tt_xem(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRE
             if x > 0 && y > 0 {
                 if a.l.tl.is_some() {
                     let d = a.l.ve();
-                    ve_anh(dc, 0, 0, x, y, x, y, &d);
+                    ve_anh(dc, 0, 0, x, y, x, y, d);
                 } else {
                     let mut r = RECT { left: 0, top: 0, right: x, bottom: y };
                     FillRect(dc, &r, GetSysColorBrush(COLOR_APPWORKSPACE));
