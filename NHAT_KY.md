@@ -4,6 +4,27 @@
 > chỉ cài đặt trên máy bản final". Không còn điểm dừng giữa các giai đoạn.
 > Bản lưu bền: `/mnt/project-files/qcfinereader/` (sao_luu, goi_goc, mau).
 
+## v1.3.1: vẽ trang và tìm chữ ở luồng nền (26/12/2026)
+
+Cường chọn "làm 1,2,3" trong danh sách tối ưu tốc độ; mục 1 và 2 là của app này.
+
+- `nen.rs`: một luồng vẽ trang, ảnh nhỏ, ảnh khung soát và lấy chữ. Mỗi lúc chọn việc gấp nhất; tài liệu đổi thì bỏ việc và kết quả cũ theo số phiên.
+- `qcf-pdf`: `BanDoc` cho luồng khác đọc cùng một tài liệu. Mỗi lời gọi giữ khóa PDFium từ đầu tới cuối; tài liệu đóng khi không còn ai dùng.
+- Trang chưa có hình thì cửa sổ chờ tối đa 20 ms rồi mới hiện trang trắng, nên trang chữ không bị nháy.
+
+Thời gian cửa sổ phải chờ, đo bằng `do_cho` trên cloud (Linux, 2 nhân), khung nhìn 1900 x 980:
+
+| Việc | 1.3.0 | 1.3.1 |
+| --- | --- | --- |
+| Phóng to bản quét màu 300 dpi, mỗi nấc | giữa 93 ms, lâu nhất 133 ms | giữa 5,6 ms, lâu nhất 6,1 ms |
+| Cuộn bản quét 12 trang | lâu nhất 103 ms, 5 lần trên 50 ms | lâu nhất 23 ms |
+| Phóng to PDF chữ | giữa 23 ms, lâu nhất 75 ms | giữa 5,6 ms, lâu nhất 6,8 ms |
+| Tìm trong 500 trang chữ | đứng 1.760 ms | mỗi lần chờ 0,2 ms, xong sau 1.749 ms |
+| Mở file 500 trang chữ | 283 + 818 ms | 283 ms |
+
+Test mới: hình vẽ nền trùng từng điểm ảnh với vẽ trực tiếp, sửa liên tục khi đang vẽ (chạy lặp 25 lần), thứ tự kết quả tìm, giới hạn RAM hoàn tác.
+Giao diện (Wine): mở, cuộn, cột ảnh trang, phóng to, OCR, khung soát đều chạy. Chưa chạy trên máy đích.
+
 ## v1.3.0: xóa vùng mật, tìm nhiều file, so sánh (25/12/2026)
 
 Cường viết: "học hỏi 3 mục đầu, riêng mục So sánh hai PDF chỉ cần chính xác tương đối" (ý tưởng từ Paperbat, mã tự viết).
