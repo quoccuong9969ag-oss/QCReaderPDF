@@ -27,7 +27,8 @@ Người dùng không biết lập trình: báo cáo bằng tiếng Việt, ng�
 - Kiểm tra giấy phép của mọi thư viện và model trước khi thêm.
 
 ## Giao diện
-- Một cửa sổ, một hàng nút, control có sẵn của Windows. Không ribbon, không hiệu ứng.
+- Một cửa sổ, Win32 thuần. Hàng nút trên cùng có biểu tượng kèm chữ; thanh thứ hai (kiểu chữ, vẽ, highlight) chỉ hiện khi đang dùng. Không ribbon, không hiệu ứng.
+- Biểu tượng vẽ bằng mã trong `hinh.rs`, không kèm file ảnh hay font biểu tượng. Nút tự vẽ ở `nut.rs`, thanh thứ hai ở `cua_so/thanh.rs`.
 - Không thêm thư viện giao diện. OCR chạy ở luồng riêng, có tiến độ và nút Hủy.
 
 ## Git trong lúc làm

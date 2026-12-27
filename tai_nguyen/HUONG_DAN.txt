@@ -37,7 +37,20 @@ Muốn giấu thông tin mật, chọn "Xóa hẳn một vùng" rồi kéo chu�
 - File gốc vẫn còn thông tin. Chỉ gửi đi file mới.
 - Chữ ký số, mục lục, file đính kèm của tài liệu cũng bị bỏ khỏi file mới.
 - Thông tin có thể còn ở trang khác hoặc trong tên file. App chỉ báo được chỗ đã có chữ, trang quét chưa OCR phải tự xem.
-Ctrl+Z để hoàn tác, tối đa 10 bước.
+Ctrl+Z để hoàn tác, tối đa 10 bước sửa và 100 nét vẽ.
+
+ĐỔI FONT, CỠ, MÀU CHỮ
+1. Bấm Sửa, chọn Sửa một dòng hoặc Sửa cả đoạn, rồi bấm vào chữ. Muốn viết thêm thì bấm Thêm chữ.
+2. Chọn font, cỡ, đậm (B), nghiêng (I), màu ở thanh vừa hiện ra.
+3. Enter để ghi (sửa cả đoạn thì Ctrl+Enter), Esc để thôi.
+Kiểu chữ áp dụng cho cả dòng hoặc cả đoạn. Trên bản quét phải OCR trước, và soát hết từ được tô màu trong dòng đó.
+
+HIGHLIGHT VÀ VẼ
+Bấm Highlight, chọn màu rồi kéo chuột qua chữ. Trang quét chưa OCR thì app tô đúng khung vừa kéo.
+Bấm Vẽ để dùng bút, đường thẳng, mũi tên, khung, elip. Giữ Shift để vẽ thẳng, vuông hoặc tròn.
+Tẩy xóa được nét vẽ và highlight, kể cả trong file đã lưu. Bấm Xong hoặc Esc khi vẽ xong.
+Nên OCR trước rồi mới vẽ hoặc highlight, để nét vẽ không che mất chữ cần đọc.
+Nét vẽ và highlight nằm hẳn trong trang, người nhận file nhìn thấy. KHÔNG dùng để giấu thông tin mật.
 
 QUẢN LÝ TRANG
 Bấm F4 để hiện cột ảnh trang, chọn một hoặc nhiều trang (giữ Ctrl hoặc Shift), rồi bấm Trang.
@@ -66,7 +79,7 @@ App chỉ gợi ý theo từ điển, không tự sửa.
 
 PHÍM TẮT
 Ctrl+O mở, Ctrl+S lưu, Ctrl+F tìm, F3 kết quả kế tiếp, Ctrl+Z hoàn tác,
-F8 chỗ cần soát kế tiếp, F4 cột ảnh trang, F9 khung soát,
+Alt+H highlight, Alt+V vẽ, F8 chỗ cần soát kế tiếp, F4 cột ảnh trang, F9 khung soát,
 Ctrl+lăn chuột để phóng to, Ctrl+0 vừa bề ngang.
 
 LƯU Ý

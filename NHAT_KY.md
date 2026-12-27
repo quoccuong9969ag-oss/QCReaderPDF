@@ -4,6 +4,15 @@
 > chỉ cài đặt trên máy bản final". Không còn điểm dừng giữa các giai đoạn.
 > Bản lưu bền: `/mnt/project-files/qcfinereader/` (sao_luu, goi_goc, mau).
 
+## v1.5.0: giao diện có biểu tượng, đổi kiểu chữ, vẽ và highlight (27/12/2026)
+
+- Giao diện: nút và biểu tượng tự vẽ bằng mã (`hinh.rs`, `nut.rs`), không thêm thư viện, không kèm ảnh. File exe tăng từ 8,25 lên 8,43 MB.
+- Font của máy được cắt còn đúng những chữ đã dùng rồi nhúng vào PDF (`cat_font.rs`). Font cấm nhúng thì app từ chối.
+- Nét vẽ mang dấu riêng "QCFVe" trong nội dung trang, nhờ vậy tẩy chỉ xóa nét do app vẽ, kể cả sau khi lưu và mở lại.
+- Thử: `cargo test` của qcf-pdf và qcf-app đạt. Đã bấm tay các tính năng mới và OCR trên Wine ở 96 dpi, cửa sổ rộng và hẹp; ở 144 dpi chỉ xem cửa sổ và thanh highlight.
+- Lỗi tìm ra và đã sửa khi bấm thử: chọn cỡ chữ bằng phím mũi tên bị nhận sớm; màu bị tắt khi chuyển từ Sửa sang Highlight; thanh kiểu chữ chồng lên nút Xong ở cửa sổ hẹp; trang nhảy khi thanh hiện ra.
+- Chưa thử trên Windows thật: biểu tượng trong menu (Wine vẽ nền đen, Windows hỗ trợ ảnh trong suốt), bộ gõ tiếng Việt trong ô sửa.
+
 ## v1.4.0: sửa chữ bản quét, TIFF nhiều trang, tự xoay, mật khẩu, sửa file hỏng (27/12/2026)
 
 Cường viết: "làm cả 3, tự test lỗi trên máy ảo, khi nào hoàn thiện mới cài vào máy tôi", rồi thêm "Mở PDF có mật khẩu, Sửa file PDF hỏng" (ý tưởng từ Stirling PDF, mã tự viết).

@@ -1491,7 +1491,7 @@ checksum = "ea015e6c901a4b227b5ac92585b059d1720fe90df351638af4557da4823a5aca"
 
 [[package]]
 name = "qcf-app"
-version = "1.4.0"
+version = "1.5.0"
 dependencies = [
  "anyhow",
  "image",
@@ -1505,7 +1505,7 @@ dependencies = [
 
 [[package]]
 name = "qcf-cli"
-version = "1.4.0"
+version = "1.5.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -1520,7 +1520,7 @@ dependencies = [
 
 [[package]]
 name = "qcf-export"
-version = "1.4.0"
+version = "1.5.0"
 dependencies = [
  "anyhow",
  "calamine",
@@ -1537,7 +1537,7 @@ dependencies = [
 
 [[package]]
 name = "qcf-image"
-version = "1.4.0"
+version = "1.5.0"
 dependencies = [
  "anyhow",
  "image",
@@ -1548,7 +1548,7 @@ dependencies = [
 
 [[package]]
 name = "qcf-ocr"
-version = "1.4.0"
+version = "1.5.0"
 dependencies = [
  "ab_glyph",
  "anyhow",
@@ -1564,7 +1564,7 @@ dependencies = [
 
 [[package]]
 name = "qcf-pdf"
-version = "1.4.0"
+version = "1.5.0"
 dependencies = [
  "anyhow",
  "image",

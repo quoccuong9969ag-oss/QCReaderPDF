@@ -1,5 +1,14 @@
 # Thay đổi
 
+## 1.5.0 - 2026-12-27
+- Giao diện mới, vẫn là Win32 thuần: mỗi nút và mỗi mục menu có biểu tượng, nút có chú thích và phím tắt khi rê chuột. Phóng to, thu nhỏ và số trang nằm ở thanh dưới. Cửa sổ hẹp thì nút chỉ còn biểu tượng.
+- Khi sửa hoặc thêm chữ, đổi được font (font có tiếng Việt đang cài trên máy), cỡ, đậm, nghiêng, màu. Font được nhúng vào file nên máy khác mở vẫn đúng.
+- Bản quét: đổi kiểu thì cả dòng được viết lại. Dòng còn từ chưa soát thì app yêu cầu soát trước.
+- Thêm Highlight: kéo qua chữ, phần tô ôm sát dòng; có 6 màu và màu tự chọn.
+- Thêm Vẽ: bút, đường thẳng, mũi tên, khung, elip, tẩy; đổi màu và độ dày nét. Tẩy chỉ xóa nét vẽ và highlight, không đụng tới nội dung.
+- Hoàn tác được tới 100 nét vẽ.
+- Phần đọc chữ OCR không đổi.
+
 ## 1.4.0 - 2026-12-27
 - Sửa chữ trên bản quét chỉ thay những từ bị đổi. Các từ khác trong dòng giữ nguyên ảnh quét, nên từ OCR đọc sai không còn hiện lên trang. Chữ mới lấy font, cỡ, nét đậm, màu và độ nghiêng gần giống dòng đó.
 - Mở TIFF nhiều trang ra đủ mọi trang (trước đây chỉ lấy trang đầu). Ảnh JPG và TIFF được xoay đúng chiều ghi trong file.

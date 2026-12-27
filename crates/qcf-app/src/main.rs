@@ -3,6 +3,7 @@
 #![cfg_attr(not(windows), allow(dead_code))]
 
 mod doc_nen;
+mod hinh;
 mod loi;
 mod nen;
 mod sua_quet;
@@ -10,6 +11,8 @@ mod viec_phu;
 
 #[cfg(windows)]
 mod cua_so;
+#[cfg(windows)]
+mod nut;
 
 #[cfg(windows)]
 fn main() {

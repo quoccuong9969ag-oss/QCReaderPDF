@@ -1,6 +1,6 @@
 //! Cổng tự kiểm của giai đoạn 4, 5, 6 phần PDF.
 use image::{Rgb, RgbImage};
-use qcf_pdf::{sua::Kieu, LopChu, Pdf, TaiLieu, TuPdf};
+use qcf_pdf::{cat_font, sua::{DoiKieu, Kieu}, ve::{Hinh, NetVe}, LopChu, Pdf, TaiLieu, TuPdf};
 use std::{path::PathBuf, sync::OnceLock};
 
 fn pdf() -> &'static Pdf {
@@ -271,4 +271,113 @@ fn anh_xam_giu_nguyen_diem_va_khong_phinh_gap_ba() {
     assert!(d.len() < 303 * 400 * 3 / 2, "{} byte", d.len());
     let b = pdf().tu_byte(d).unwrap().ve_trang(0, 72.0).unwrap();
     assert_eq!(a.as_raw(), b.as_raw());
+}
+
+/// Font của máy, giả lập bằng một file font đi kèm.
+fn font_may(k: &Kieu) {
+    let d = std::fs::read(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tai_nguyen/font/QCFSerif-Bold.ttf")).unwrap();
+    let f = cat_font::cat(|t| cat_font::bang_trong_tep(&d, t)).unwrap();
+    assert!(f.chu.contains(&'ộ') && !f.chu.contains(&'中'));
+    assert!(f.d.len() <= d.len() * 11 / 10, "{} so với {}", f.d.len(), d.len());
+    pdf().dat_font(k, f);
+}
+
+#[test]
+fn viet_bang_font_cua_may() {
+    let k = Kieu { ho: 3, co: 16.0, ..Default::default() };
+    font_may(&k);
+    let mut t = mau(1);
+    t.them_chu(0, 72.0, 200.0, "Độ ẩm ≤ 0,9 % đạt", &k).unwrap();
+    // Cùng hình với font đi kèm: cắt font không được làm méo chữ
+    let mut u = mau(1);
+    u.them_chu(0, 72.0, 200.0, "Độ ẩm ≤ 0,9 % đạt", &Kieu { ho: 1, dam: true, ..k }).unwrap();
+    let (t, u) = (mo_lai(&t), mo_lai(&u));
+    assert!(chu(&t, 0).contains("Độ ẩm ≤ 0,9 % đạt"), "{}", chu(&t, 0));
+    assert_eq!(t.ve_trang(0, 100.0).unwrap(), u.ve_trang(0, 100.0).unwrap());
+    let mut t = mau(1);
+    assert!(t.them_chu(0, 72.0, 200.0, "中", &k).is_err());
+}
+
+fn dem_mau(t: &TaiLieu, hop: [u32; 4], m: impl Fn(&Rgb<u8>) -> bool) -> usize {
+    let a = t.ve_trang(0, 72.0).unwrap();
+    (hop[1]..hop[3]).flat_map(|y| (hop[0]..hop[2]).map(move |x| (x, y))).filter(|&(x, y)| m(a.get_pixel(x, y))).count()
+}
+
+#[test]
+fn doi_kieu_chu_ca_dong_va_ca_doan() {
+    let do_ = |p: &Rgb<u8>| p[0] > 150 && p[1] < 90 && p[2] < 90;
+    // Chỉ đổi cỡ và màu: giữ font gốc
+    let mut t = mau(1);
+    let d = t.dong_sua(0).unwrap().remove(0);
+    let r = t.sua_dong_kieu(0, &d, "Trang số 0", &DoiKieu { co: Some(22.0), mau: Some([220, 0, 0]), ..Default::default() }).unwrap();
+    assert!(!r.thay_font);
+    let t2 = mo_lai(&t);
+    let m = t2.dong_sua(0).unwrap().remove(0);
+    assert_eq!((m.chu.as_str(), m.kieu.mau, &m.ten_font), ("Trang số 0", [220, 0, 0], &d.ten_font));
+    assert!((m.kieu.co - 22.0).abs() < 0.1 && (m.chan - d.chan).abs() < 0.3 && (m.hop[0] - d.hop[0]).abs() < 2.0, "{m:?}");
+    assert!(dem_mau(&t2, [60, 70, 300, 110], do_) > 50);
+    // Đổi cả chữ lẫn font
+    let mut t = mo_lai(&t);
+    let d = t.dong_sua(0).unwrap().remove(0);
+    t.sua_dong_kieu(0, &d, "Trang số không", &DoiKieu { ho: Some(1), dam: Some(true), ..Default::default() }).unwrap();
+    let t = mo_lai(&t);
+    let m = t.dong_sua(0).unwrap().remove(0);
+    assert_eq!((m.chu.as_str(), m.kieu.ho, m.kieu.dam, m.kieu.mau), ("Trang số không", 1, true, [220, 0, 0]));
+    // Đoạn văn: chữ to hơn thì tự xuống dòng lại
+    let mut t = pdf().moi();
+    trang_trong(&mut t);
+    for (n, s) in ["Nguyên liệu được bảo quản ở nơi khô", "ráo, tránh ánh sáng trực tiếp và ẩm."].iter().enumerate() {
+        t.them_chu(0, 72.0, 100.0 + 14.0 * n as f32, s, &Kieu::default()).unwrap();
+    }
+    let d = t.doan_sua(0).unwrap().remove(0);
+    assert_eq!(d.dong.len(), 2);
+    let c = d.chu();
+    t.sua_doan_kieu(0, &d, &c, &DoiKieu { co: Some(16.0), mau: Some([220, 0, 0]), ..Default::default() }).unwrap();
+    let ds = mo_lai(&t).dong_sua(0).unwrap();
+    assert!(ds.len() > 2 && ds.iter().all(|d| d.kieu.mau == [220, 0, 0] && (d.kieu.co - 16.0).abs() < 0.1), "{ds:?}");
+    assert_eq!(ds.iter().map(|d| d.chu.as_str()).collect::<Vec<_>>().join(" "), c);
+}
+
+#[test]
+fn ve_to_sang_va_tay() {
+    let mut t = mau(1);
+    let truoc = t.ve_trang(0, 72.0).unwrap();
+    let net = |hinh, mau| NetVe { hinh, mau, day: 3.0 };
+    let ds = [
+        net(Hinh::But(vec![(100.0, 300.0), (140.0, 320.0), (180.0, 300.0)]), [220, 0, 0]),
+        net(Hinh::Duong((100.0, 400.0), (300.0, 400.0)), [0, 0, 220]),
+        net(Hinh::MuiTen((100.0, 450.0), (300.0, 450.0)), [0, 0, 220]),
+        net(Hinh::Khung([100.0, 500.0, 200.0, 560.0]), [0, 150, 0]),
+        net(Hinh::Elip([250.0, 500.0, 350.0, 560.0]), [0, 150, 0]),
+        net(Hinh::To(vec![[70.0, 88.0, 130.0, 104.0], [110.0, 88.0, 160.0, 104.0]]), [255, 238, 88]),
+    ];
+    for (k, n) in ds.iter().enumerate() {
+        assert!(!n.qua_nho());
+        t.them_net(0, n, k as i32 + 1).unwrap();
+    }
+    let mut t = mo_lai(&t);
+    assert_eq!(chu(&t, 0), "Trang số 0", "tô sáng không được làm mất chữ");
+    // Chữ dưới mảng tô vẫn đen, chỗ hai ô đè nhau không bị đậm gấp đôi
+    assert!(dem_mau(&t, [70, 88, 160, 104], |p| p[0] < 90 && p[2] < 90) > 20);
+    assert_eq!(t.ve_trang(0, 72.0).unwrap().get_pixel(120, 102).0, [255, 238, 88]);
+    let tai = |t: &TaiLieu, x, y| t.net_tai(0, x, y, 4.0).unwrap();
+    assert!(tai(&t, 200.0, 401.0).is_some() && tai(&t, 100.0, 530.0).is_some() && tai(&t, 120.0, 95.0).is_some());
+    assert_eq!(tai(&t, 150.0, 530.0), None, "giữa khung rỗng không có nét nào");
+    assert_eq!(tai(&t, 300.0, 700.0), None);
+    // Hoàn tác theo số, tẩy theo chỗ bấm; tẩy hết thì trang như cũ
+    assert!(t.bo_net(0, 1).unwrap() && !t.bo_net(0, 1).unwrap());
+    for (x, y) in [(200.0, 400.0), (200.0, 450.0), (100.0, 530.0), (250.0, 530.0), (120.0, 95.0)] {
+        let k = tai(&t, x, y).unwrap_or_else(|| panic!("không thấy nét ở {x}, {y}"));
+        t.tay_net(0, k).unwrap();
+    }
+    assert_eq!(mo_lai(&t).ve_trang(0, 72.0).unwrap(), truoc);
+}
+
+#[test]
+fn ve_tren_trang_xoay_dung_cho() {
+    let mut t = mau(1);
+    t.xoay_trang(&[0], 1).unwrap();
+    t.them_net(0, &NetVe { hinh: Hinh::Duong((400.0, 200.0), (600.0, 200.0)), mau: [220, 0, 0], day: 4.0 }, 1).unwrap();
+    let t = mo_lai(&t);
+    assert!(dem_mau(&t, [410, 199, 590, 201], |p| p[0] > 200 && p[1] < 60) > 340);
 }
