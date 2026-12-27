@@ -9,7 +9,7 @@
 - Giao diện: nút và biểu tượng tự vẽ bằng mã (`hinh.rs`, `nut.rs`), không thêm thư viện, không kèm ảnh. File exe tăng từ 8,25 lên 8,43 MB.
 - Font của máy được cắt còn đúng những chữ đã dùng rồi nhúng vào PDF (`cat_font.rs`). Font cấm nhúng thì app từ chối.
 - Nét vẽ mang dấu riêng "QCFVe" trong nội dung trang, nhờ vậy tẩy chỉ xóa nét do app vẽ, kể cả sau khi lưu và mở lại.
-- Thử: `cargo test` của qcf-pdf và qcf-app đạt. Đã bấm tay từng tính năng trên Wine ở 96 và 144 dpi, cửa sổ rộng và hẹp.
+- Thử: `cargo test` của qcf-pdf và qcf-app đạt. Đã bấm tay các tính năng mới và OCR trên Wine ở 96 dpi, cửa sổ rộng và hẹp; ở 144 dpi chỉ xem cửa sổ và thanh highlight.
 - Lỗi tìm ra và đã sửa khi bấm thử: chọn cỡ chữ bằng phím mũi tên bị nhận sớm; màu bị tắt khi chuyển từ Sửa sang Highlight; thanh kiểu chữ chồng lên nút Xong ở cửa sổ hẹp; trang nhảy khi thanh hiện ra.
 - Chưa thử trên Windows thật: biểu tượng trong menu (Wine vẽ nền đen, Windows hỗ trợ ảnh trong suốt), bộ gõ tiếng Việt trong ô sửa.
 
