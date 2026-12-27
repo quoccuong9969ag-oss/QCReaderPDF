@@ -4,6 +4,7 @@
 
 mod doc_nen;
 mod loi;
+mod sua_quet;
 mod viec_phu;
 
 #[cfg(windows)]

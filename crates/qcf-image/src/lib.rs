@@ -5,6 +5,7 @@ use imageproc::geometric_transformations::{warp, Border, Interpolation, Projecti
 pub mod bang;
 pub mod dong;
 pub mod phong;
+pub mod tep;
 pub use bang::{Bang, OBang};
 pub use dong::{cat_dong, Dong};
 

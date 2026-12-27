@@ -1,13 +1,15 @@
 //! Trạng thái tài liệu đang mở và mọi thao tác, không dính tới cửa sổ. Tọa độ trang tính bằng điểm (1/72 inch).
-use anyhow::{bail, Context, Result};
+use anyhow::{anyhow, bail, Context, Result};
 use image::RgbImage;
 use qcf_export::{bo_cuc, qc, so_sanh::Ben, tim::Kim, trang as doc_trang, Khoi};
+use qcf_image::tep::cac_trang;
 use qcf_ocr::{chu::TuDien, Hop, KetQuaTrang, Tu};
-use qcf_pdf::{sua::{DoanSua, Kieu}, Pdf, TaiLieu};
-use std::path::{Path, PathBuf};
+use qcf_pdf::{sua::{DoanSua, Kieu}, BaoCao, CanMatKhau, Pdf, TaiLieu};
+use std::{collections::HashMap, path::{Path, PathBuf}};
 
 pub const KHE: i32 = 12;
 const SO_HOAN_TAC: usize = 10;
+const SO_ANH_GIU: usize = 4;
 
 #[derive(Clone)]
 pub struct TrangMo {
@@ -89,15 +91,55 @@ pub struct Loi {
     pub sua: Option<(usize, DangSua)>,
     /// Khung đang kéo chuột để chọn vùng.
     pub keo: Option<(usize, Hop)>,
+    /// Điều người dùng cần biết về file vừa mở hoặc ghép.
+    nhac: Vec<String>,
+    /// Mật khẩu người dùng đã gõ, chỉ giữ trong RAM tới khi đóng app.
+    mat_khau: HashMap<PathBuf, String>,
 }
 
 pub fn la_anh(p: &Path) -> bool {
     p.extension().and_then(|e| e.to_str()).is_some_and(|e| ["png", "jpg", "jpeg", "tif", "tiff", "bmp"].contains(&e.to_lowercase().as_str()))
 }
 
+fn doc_tep(p: &Path) -> Result<Vec<u8>> {
+    std::fs::read(p).with_context(|| format!("Không đọc được {}", p.display()))
+}
+
+/// Ảnh đầu tiên trong file.
 fn mo_anh(p: &Path) -> Result<RgbImage> {
-    let d = std::fs::read(p).with_context(|| format!("Không đọc được {}", p.display()))?;
-    Ok(image::load_from_memory(&d).with_context(|| format!("Không mở được ảnh {}", p.display()))?.to_rgb8())
+    let mut a = None;
+    // Đã có ảnh đầu thì không giải mã tiếp
+    let r = cac_trang(doc_tep(p)?, &mut |x| {
+        a = Some(x);
+        bail!("đủ")
+    });
+    match a {
+        Some(a) => Ok(a),
+        None => Err(r.err().unwrap_or_else(|| anyhow!("File không có ảnh nào")).context(format!("Không mở được ảnh {}", p.display()))),
+    }
+}
+
+/// Nói rõ file hỏng ra sao và còn lại được gì.
+fn ke_hong(p: &Path, b: &BaoCao) -> String {
+    let mut s = format!("{}: file bị hỏng, cứu được {} trang.", ten_tep(p), b.so_trang);
+    if b.mat > 0 {
+        s += &format!(" Mất ít nhất {} trang.", b.mat);
+    }
+    if !b.thieu.is_empty() {
+        let mut ds = b.thieu.iter().take(20).map(|i| (i + 1).to_string()).collect::<Vec<_>>().join(", ");
+        if b.thieu.len() > 20 {
+            ds += "…";
+        }
+        s += &format!(" Trang thiếu một phần nội dung: {ds}.");
+    }
+    if b.doan_thu_tu {
+        s += " Danh sách trang bị mất nên thứ tự trang là phỏng đoán.";
+    }
+    s + " Hãy đối chiếu với bản gốc rồi bấm Lưu để ghi ra file mới."
+}
+
+fn ten_tep(p: &Path) -> String {
+    p.file_name().unwrap_or_default().to_string_lossy().into()
 }
 
 /// Từ điển riêng nằm trong hồ sơ của người dùng, vì thư mục app có thể chỉ đọc (Program Files).
@@ -118,21 +160,66 @@ impl Loi {
     pub fn moi(pdf: Pdf, td_tep: PathBuf) -> Self {
         Self {
             pdf, td: TuDien::doc(&td_tep), td_tep, tl: None, nguon: vec![], trang: vec![], zoom: 1.0, vua: true, cx: 0, cy: 0, vw: 800, vh: 600, kho: vec![], hoan_tac: vec![],
-            ma_moi: 0, soat: None, tim_chu: String::new(), tim: vec![], tim_vt: 0, da_doi: false, che_do: CheDo::Xem, sua: None, keo: None,
+            ma_moi: 0, soat: None, tim_chu: String::new(), tim: vec![], tim_vt: 0, da_doi: false, che_do: CheDo::Xem, sua: None, keo: None, nhac: vec![], mat_khau: HashMap::new(),
         }
     }
 
     // ---- Mở và lưu ----
 
-    fn nap(&self, p: &Path) -> Result<TaiLieu> {
-        if !la_anh(p) {
-            return self.pdf.mo_tep(p);
+    /// Nhớ mật khẩu của một file để lần nạp sau dùng.
+    pub fn dat_mat_khau(&mut self, p: &Path, mk: &str) {
+        self.mat_khau.insert(p.into(), mk.into());
+    }
+
+    pub fn quen_mat_khau(&mut self, p: &Path) {
+        self.mat_khau.remove(p);
+    }
+
+    /// Nạp PDF. Trả kèm true nếu file hỏng và bản đang mở là bản cứu được. Thiếu mật khẩu thì lỗi là `CanMatKhau`.
+    fn nap_pdf(&mut self, p: &Path, kiem: bool) -> Result<(TaiLieu, bool)> {
+        let d = doc_tep(p)?;
+        let mk = self.mat_khau.get(p).cloned();
+        let r = if kiem { self.pdf.mo_va_kiem(d, mk.as_deref()) } else { self.pdf.mo_byte(d, mk.as_deref()) };
+        let (t, b) = match r {
+            Ok(v) => v,
+            Err(e) => {
+                return Err(match e.downcast_ref::<CanMatKhau>() {
+                    Some(c) => CanMatKhau { tep: p.into(), sai: c.sai }.into(),
+                    None => e.context(format!("Không mở được {}", p.display())),
+                })
+            }
+        };
+        if let Some(b) = &b {
+            self.nhac.push(ke_hong(p, b));
         }
-        let a = mo_anh(p)?;
-        let dpi = (a.width().min(a.height()) as f32 / 8.27 / 10.0).round().max(7.0) * 10.0;
+        Ok((t, b.is_some()))
+    }
+
+    fn nap(&mut self, p: &Path) -> Result<TaiLieu> {
+        if !la_anh(p) {
+            return Ok(self.nap_pdf(p, false)?.0);
+        }
         let mut t = self.pdf.moi();
-        t.them_trang_anh(&a, dpi)?;
+        let hong = cac_trang(doc_tep(p)?, &mut |a| {
+            let dpi = (a.width().min(a.height()) as f32 / 8.27 / 10.0).round().max(7.0) * 10.0;
+            t.them_trang_anh(&a, dpi)?;
+            // PDFium giữ ảnh vừa thêm ở dạng chưa nén: ghi ra rồi đọc lại để file nhiều trang không chiếm hết RAM
+            if t.so_trang() % SO_ANH_GIU == 0 {
+                t = self.pdf.tu_byte(t.thanh_byte()?)?;
+            }
+            Ok(())
+        })
+        .with_context(|| format!("Không mở được ảnh {}", p.display()))?;
+        if !hong.is_empty() {
+            let ds: Vec<String> = hong.iter().map(|i| format!("trang {}", i + 1)).collect();
+            self.nhac.push(format!("{}: không đọc được {}, đã bỏ qua. Hãy đối chiếu với bản gốc.", ten_tep(p), ds.join(", ")));
+        }
         Ok(t)
+    }
+
+    /// Lấy các lời nhắc về file vừa mở, mỗi lời chỉ trả về một lần.
+    pub fn lay_nhac(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.nhac)
     }
 
     fn trang_moi(&mut self, t: &TaiLieu) -> Result<Vec<TrangMo>> {
@@ -147,7 +234,20 @@ impl Loi {
     }
 
     pub fn mo(&mut self, p: &Path) -> Result<()> {
-        let t = self.nap(p)?;
+        self.nhac.clear();
+        let (t, hong) = if la_anh(p) { (self.nap(p)?, false) } else { self.nap_pdf(p, false)? };
+        self.dat_tai_lieu(p, t, hong)
+    }
+
+    /// Mở và kiểm kỹ từng trang của một PDF nghi hỏng. Không có lời nhắc nào nghĩa là không thấy chỗ hỏng.
+    pub fn mo_va_kiem(&mut self, p: &Path) -> Result<()> {
+        self.nhac.clear();
+        let (t, hong) = self.nap_pdf(p, true)?;
+        self.dat_tai_lieu(p, t, hong)
+    }
+
+    /// `doi`: nội dung đang mở đã khác file trên đĩa.
+    fn dat_tai_lieu(&mut self, p: &Path, t: TaiLieu, doi: bool) -> Result<()> {
         let trang = self.trang_moi(&t)?;
         if trang.is_empty() {
             bail!("File không có trang nào");
@@ -155,7 +255,7 @@ impl Loi {
         (self.tl, self.trang, self.nguon) = (Some(t), trang, vec![p.to_path_buf()]);
         self.kho.clear();
         self.hoan_tac.clear();
-        (self.cx, self.cy, self.soat, self.da_doi, self.che_do, self.sua) = (0, 0, None, false, CheDo::Xem, None);
+        (self.cx, self.cy, self.soat, self.da_doi, self.che_do, self.sua) = (0, 0, None, doi, CheDo::Xem, None);
         self.tim.clear();
         self.vua_ngang();
         Ok(())
@@ -192,7 +292,7 @@ impl Loi {
     }
 
     /// Chạy một thao tác sửa; lỗi giữa chừng thì trả lại nguyên trạng.
-    fn lam<T>(&mut self, f: impl FnOnce(&mut Self) -> Result<T>) -> Result<T> {
+    pub(crate) fn lam<T>(&mut self, f: impl FnOnce(&mut Self) -> Result<T>) -> Result<T> {
         self.ghi_nho()?;
         let r = f(self);
         match &r {
@@ -438,11 +538,25 @@ impl Loi {
         (0..n).map(|k| (k + d) % n).filter(|&i| self.can_ocr(i)).map(|i| (i, self.trang[i].ma)).collect()
     }
 
-    pub fn nhan_kq(&mut self, ma: u32, kq: KetQuaTrang) {
-        if let Some(t) = self.trang.iter_mut().find(|t| t.ma == ma) {
-            (t.kq, t.ocr) = (Some(kq), true);
-            self.da_doi = true;
+    /// Nhận kết quả OCR. Trang quét ngược hoặc nằm ngang được xoay lại cho khớp; trả về số thứ tự trang vừa xoay.
+    pub fn nhan_kq(&mut self, ma: u32, kq: KetQuaTrang) -> Option<usize> {
+        let i = self.trang.iter().position(|t| t.ma == ma)?;
+        let xoay = kq.xoay;
+        if xoay != 0 {
+            let t = self.tl.as_mut()?;
+            t.xoay_trang(&[i], xoay).ok()?;
+            let (rong, cao) = t.co_trang(i).ok()?;
+            // Mã mới: ảnh trang và việc OCR của chiều cũ không còn dùng được
+            self.ma_moi += 1;
+            let c = &mut self.trang[i];
+            (c.ma, c.rong, c.cao) = (self.ma_moi, rong, cao);
+            self.tim.clear();
+            self.chan_cuon();
         }
+        let t = &mut self.trang[i];
+        (t.kq, t.ocr) = (Some(kq), true);
+        self.da_doi = true;
+        (xoay != 0).then_some(i)
     }
 
     /// Nạp chữ có sẵn cho trang chưa có nội dung. Trang quét chưa OCR thì để nguyên.
@@ -542,6 +656,7 @@ impl Loi {
 
     /// Hai bên để so: tài liệu đang mở (kể cả phần vừa sửa, vừa OCR) và file `p`.
     pub fn hai_ben(&mut self, p: &Path) -> Result<(Ben, Ben)> {
+        self.nhac.clear();
         for i in 0..self.trang.len() {
             self.nap_chu(i)?;
         }
@@ -705,6 +820,7 @@ impl Loi {
     }
 
     pub fn ghep(&mut self, ds: &[PathBuf]) -> Result<()> {
+        self.nhac.clear();
         let mut nap = vec![];
         for p in ds {
             nap.push(self.nap(p)?);
@@ -786,7 +902,7 @@ impl Loi {
 
     // ---- Sửa nội dung ----
 
-    fn doi_trang(&mut self, i: usize) {
+    pub(crate) fn doi_trang(&mut self, i: usize) {
         self.kho.retain(|k| k.ma != self.trang[i].ma);
         if !self.trang[i].ocr {
             self.trang[i].kq = None;
@@ -911,46 +1027,6 @@ impl Loi {
             vt += l + 1;
         }
         k.gan_o();
-    }
-
-    fn sua_quet(&mut self, i: usize, ds: Vec<usize>, chu: &str) -> Result<Option<String>> {
-        let k = self.trang[i].kq.as_ref().context("Trang chưa OCR")?;
-        let cu: Vec<Tu> = ds.iter().map(|&j| k.tu[j].clone()).collect();
-        if cu.iter().map(|w| w.c.as_str()).eq(chu.split_whitespace()) {
-            return Ok(None);
-        }
-        let hop = cu.iter().map(|w| w.hop).reduce(|a, b| [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])]).context("Dòng trống")?;
-        let nen = self.mau_nen(i, hop)?;
-        let chu = chu.split_whitespace().collect::<Vec<_>>().join(" ");
-        self.lam(|s| {
-            let t = s.tl_mut()?;
-            t.che_vung(i, noi_hop(hop, 1.0), nen)?;
-            let mut rong = 0.0;
-            if !chu.is_empty() {
-                // Hộp từ gồm cả dấu và nét móc xuống, cao khoảng 1,15 lần cỡ chữ
-                let mut cao: Vec<f32> = cu.iter().map(|w| w.hop[3] - w.hop[1]).collect();
-                cao.sort_by(f32::total_cmp);
-                let mut kieu = Kieu { ho: 1, co: (cao[cao.len() / 2] * 0.92).clamp(5.0, 60.0), ..Default::default() };
-                // Khớp cỡ chữ theo bề ngang dòng cũ nếu hai cách tính không lệch quá nhiều
-                let cu_chu = cu.iter().map(|w| w.c.as_str()).collect::<Vec<_>>().join(" ");
-                let r = t.do_rong(&cu_chu, &kieu)?;
-                if r > 0.0 {
-                    kieu.co *= ((hop[2] - hop[0]) / r).clamp(0.8, 1.25);
-                }
-                rong = t.them_chu(i, hop[0], hop[3] - (hop[3] - hop[1]) * 0.22, &chu, &kieu)?;
-            }
-            let k = s.trang[i].kq.as_mut().unwrap();
-            let mut xoa = ds.clone();
-            xoa.sort_unstable();
-            for j in xoa.into_iter().rev() {
-                k.tu.remove(j);
-            }
-            s.ghi_ocr(i, &chu, [hop[0], hop[1], hop[0] + rong, hop[3]]);
-            s.soat = None;
-            s.doi_trang(i);
-            Ok(())
-        })?;
-        Ok(Some("Đã che chữ cũ và viết chữ mới. Ảnh quét gốc vẫn còn bên dưới lớp che.".into()))
     }
 
     /// Màu nền phổ biến nhất quanh một vùng.
@@ -1316,6 +1392,120 @@ mod kiem {
         assert_eq!(l.tim("a1").unwrap(), (0, 0));
         l.che(1, [60.0, 380.0, 400.0, 410.0]).unwrap();
         assert_eq!(l.tim("b2").unwrap(), (0, 0));
+    }
+
+    #[test]
+    fn mo_du_trang_tiff() {
+        let d = thu_muc("tiff");
+        let p = d.join("Ba trang.tif");
+        std::fs::write(&p, include_bytes!("../../qcf-image/tests/ba_trang_g4.tif")).unwrap();
+        let mut l = Loi::moi(pdf(), d.join("tu_dien.txt"));
+        l.mo(&p).unwrap();
+        assert_eq!(l.trang.len(), 3);
+        let den = |l: &Loi, i: usize| {
+            let a = l.tl.as_ref().unwrap().ve_trang(i, 72.0).unwrap();
+            (0..3).find(|&k| a.get_pixel((10 + k * 20) * a.width() / 64, 10 * a.height() / 40)[0] < 100)
+        };
+        assert_eq!((0..3).map(|i| den(&l, i)).collect::<Vec<_>>(), [Some(0), Some(1), Some(2)]);
+        l.ghep(&[p.clone()]).unwrap();
+        assert_eq!((l.trang.len(), den(&l, 5)), (6, Some(2)));
+        assert!(l.lay_nhac().is_empty());
+        // Trang cuối trỏ ra ngoài file: mở phần còn lại và nói rõ trang bị thiếu
+        let mut t = std::fs::read(&p).unwrap();
+        let vt = |t: &[u8], o: usize| u32::from_le_bytes(t[o..o + 4].try_into().unwrap()) as usize;
+        let sau = |t: &[u8], i: usize| i + 2 + u16::from_le_bytes([t[i], t[i + 1]]) as usize * 12;
+        let hai = vt(&t, sau(&t, vt(&t, 4)));
+        let o = sau(&t, hai);
+        t[o..o + 4].copy_from_slice(&9_000_000u32.to_le_bytes());
+        let q = d.join("Hỏng một trang.tif");
+        std::fs::write(&q, t).unwrap();
+        l.mo(&q).unwrap();
+        assert_eq!(l.trang.len(), 2);
+        let n = l.lay_nhac();
+        assert!(n.len() == 1 && n[0].contains("Hỏng một trang.tif") && n[0].contains("trang 3"), "{n:?}");
+        assert!(l.lay_nhac().is_empty());
+    }
+
+    #[test]
+    fn trang_quet_nguoc_duoc_xoay_theo_ket_qua_ocr() {
+        let (mut l, p) = mo_mau("xoayocr");
+        let (a, b) = (l.trang[0].ma, l.trang[1].ma);
+        l.che_do = CheDo::SuaDong;
+        let mut k = kq(&[("Chế", false), ("thái", true)]);
+        k.xoay = 1;
+        assert_eq!(l.nhan_kq(a, k), Some(0));
+        assert_eq!((l.trang[0].rong.round(), l.trang[0].cao.round(), l.trang[0].ocr), (842.0, 595.0, true));
+        assert_ne!(l.trang[0].ma, a, "ảnh trang cũ còn nhớ theo mã phải bị bỏ");
+        assert_eq!(l.nhan_kq(b, kq(&[("nghỉ", false)])), None);
+        assert_eq!(l.trang[1].ma, b);
+        // Lưu rồi mở lại: vẫn đúng chiều và còn kết quả
+        let q = p.with_file_name("Đã xoay.pdf");
+        l.luu(&q).unwrap();
+        l.mo(&q).unwrap();
+        assert!(l.trang[0].ocr && l.trang[0].rong > l.trang[0].cao);
+        assert_eq!((l.tl.as_ref().unwrap().goc_xoay(0).unwrap(), l.tim("chế thái").unwrap()), (1, (1, 1)));
+    }
+
+    fn khoa_file(p: &Path, q: &Path, mk: &str) {
+        use lopdf::{Document, EncryptionState, EncryptionVersion, Object, Permissions};
+        let mut d = Document::load(p).unwrap();
+        let id = Object::string_literal("0123456789abcdef");
+        d.trailer.set("ID", vec![id.clone(), id]);
+        let e = EncryptionState::try_from(EncryptionVersion::V2 { document: &d, owner_password: "chu", user_password: mk, key_length: 128, permissions: Permissions::all() }).unwrap();
+        d.encrypt(&e).unwrap();
+        d.save(q).unwrap();
+    }
+
+    #[test]
+    fn file_co_mat_khau_hoi_mot_lan_roi_nho() {
+        let (mut l, p) = mo_mau("matkhau");
+        let q = p.with_file_name("Bảng lương.pdf");
+        khoa_file(&p, &q, "bi mat");
+        let hoi = |r: Result<()>| r.unwrap_err().downcast_ref::<CanMatKhau>().map(|c| (c.tep.clone(), c.sai));
+        assert_eq!(hoi(l.ghep(&[p.clone(), q.clone()])), Some((q.clone(), false)));
+        assert_eq!(l.trang.len(), 2, "chưa có mật khẩu thì không ghép dở dang");
+        l.dat_mat_khau(&q, "sai");
+        assert_eq!(hoi(l.mo(&q)), Some((q.clone(), true)));
+        l.dat_mat_khau(&q, "bi mat");
+        l.ghep(&[q.clone()]).unwrap();
+        assert_eq!(l.trang.len(), 4);
+        assert!(l.hai_ben(&q).is_ok());
+        l.mo(&q).unwrap();
+        assert!(!l.da_doi);
+        assert!(l.lay_nhac().is_empty());
+        // Bản lưu mở được không cần mật khẩu; file gốc còn nguyên khóa và không bị ghi đè
+        let r = q.with_file_name("mới.pdf");
+        l.luu(&r).unwrap();
+        assert!(l.luu(&q).is_err());
+        assert_eq!(pdf().mo_tep(&r).unwrap().so_trang(), 2);
+        assert!(pdf().mo_tep(&q).is_err());
+        l.quen_mat_khau(&q);
+        assert_eq!(hoi(l.mo(&q)), Some((q.clone(), false)));
+        assert_eq!(l.nguon, [r.with_file_name("Bảng lương.pdf")], "không mở được thì file đang mở còn nguyên");
+    }
+
+    #[test]
+    fn file_hong_duoc_cuu_va_noi_ro() {
+        let (mut l, p) = mo_mau("hong");
+        let d = std::fs::read(&p).unwrap();
+        let vt = d.windows(9).rposition(|w| w == b"startxref").unwrap();
+        let q = p.with_file_name("Tải dở.pdf");
+        std::fs::write(&q, &d[..vt - 60]).unwrap();
+        l.mo(&q).unwrap();
+        assert_eq!(l.trang.len(), 2);
+        // Lệnh kiểm chủ động: file lành thì nói là lành và không đòi lưu
+        l.mo_va_kiem(&p).unwrap();
+        assert!(!l.da_doi && l.lay_nhac().is_empty());
+        // Mất cả cây trang
+        let mut h = d.clone();
+        let k = h.windows(5).position(|w| w == b"/Kids").unwrap();
+        h[k..k + 5].fill(b'?');
+        std::fs::write(&q, &h).unwrap();
+        l.mo_va_kiem(&q).unwrap();
+        let n = l.lay_nhac();
+        assert!(l.da_doi && l.trang.len() == 2, "phải nhắc lưu bản đã cứu");
+        assert!(n.len() == 1 && n[0].contains("Tải dở.pdf") && n[0].contains("2 trang") && n[0].contains("thứ tự"), "{n:?}");
+        assert_eq!(std::fs::read(&q).unwrap(), h);
     }
 
     #[test]

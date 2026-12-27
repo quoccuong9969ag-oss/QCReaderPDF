@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 
 pub mod chu;
 pub mod ghep;
+mod huong;
 pub mod tesseract;
 pub mod thanh;
 pub mod vietocr;
@@ -56,6 +57,10 @@ pub struct KetQuaTrang {
     /// Góc nghiêng của trang quét, độ.
     #[serde(default)]
     pub goc: f32,
+    /// Trang nằm ngang hoặc ngược nên đã được xoay thêm chừng này phần tư vòng theo chiều kim đồng hồ trước khi đọc.
+    /// Mọi tọa độ tính trên trang đã xoay.
+    #[serde(skip)]
+    pub xoay: i32,
 }
 
 impl KetQuaTrang {
@@ -142,7 +147,16 @@ impl MayDoc {
         Ok(Self { cong_cu, viet, thanh, luong, tu_dien: Default::default() })
     }
 
+    /// Đọc một trang. Trang quét ngược hoặc nằm ngang thì tự xoay lại rồi mới đọc, xem `KetQuaTrang::xoay`.
     pub fn doc_trang(&mut self, anh: &RgbImage, dpi: f32) -> Result<KetQuaTrang> {
+        match self.doc_mot_chieu(anh, dpi, true)? {
+            (_, Some((xoay, thang))) => Ok(KetQuaTrang { xoay, ..self.doc_mot_chieu(&thang, dpi, false)?.0 }),
+            (k, None) => Ok(k),
+        }
+    }
+
+    /// `do_huong`: nếu chữ đọc ra vô nghĩa thì thử các chiều khác, và trả về ảnh đã xoay thay cho kết quả.
+    fn doc_mot_chieu(&mut self, anh: &RgbImage, dpi: f32, do_huong: bool) -> Result<(KetQuaTrang, Option<(i32, RgbImage)>)> {
         let t = qcf_image::lam_sach(anh, dpi);
         let dong = qcf_image::cat_dong(&t);
         let (te, vi) = std::thread::scope(|s| {
@@ -151,6 +165,11 @@ impl MayDoc {
             (te.join().unwrap(), vi)
         });
         let (te, vi) = (te?, vi?);
+        if do_huong && huong::dang_ngo(&te) {
+            if let Some(x) = huong::tim(&self.cong_cu, anh, dpi, self.luong)? {
+                return Ok((KetQuaTrang::default(), Some(x)));
+            }
+        }
         let mut kq = KetQuaTrang::default();
         for (i, d) in dong.iter().enumerate() {
             ghep::ghep_dong(i, d, &te[i], &vi[i], &mut kq);
@@ -184,7 +203,7 @@ impl MayDoc {
         for c in &mut kq.canh_bao {
             *c = t.ve_goc(*c);
         }
-        Ok(kq)
+        Ok((kq, None))
     }
 
     /// So dấu thanh của từng từ với hình. Chỗ hình thấy dấu khác thì đổi theo hình, giữ cách đọc cũ và luôn đánh dấu để người soát.
