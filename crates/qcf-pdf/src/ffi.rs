@@ -120,4 +120,22 @@ ham! {
     FPDFFont_GetBaseFontName(P, *mut c_char, usize) -> usize;
     FPDFFont_GetFlags(P) -> c_int;
     FPDFFont_GetWeight(P) -> c_int;
+    FPDFPageObj_CreateNewPath(f32, f32) -> P;
+    FPDFPath_MoveTo(P, f32, f32) -> c_int;
+    FPDFPath_LineTo(P, f32, f32) -> c_int;
+    FPDFPath_BezierTo(P, f32, f32, f32, f32, f32, f32) -> c_int;
+    FPDFPath_GetDrawMode(P, *mut c_int, *mut c_int) -> c_int;
+    FPDFPath_CountSegments(P) -> c_int;
+    FPDFPath_GetPathSegment(P, c_int) -> P;
+    FPDFPathSegment_GetPoint(P, *mut f32, *mut f32) -> c_int;
+    FPDFPathSegment_GetType(P) -> c_int;
+    FPDFPageObj_SetStrokeColor(P, c_uint, c_uint, c_uint, c_uint) -> c_int;
+    FPDFPageObj_SetStrokeWidth(P, f32) -> c_int;
+    FPDFPageObj_GetStrokeWidth(P, *mut f32) -> c_int;
+    FPDFPageObj_SetLineCap(P, c_int) -> c_int;
+    FPDFPageObj_SetLineJoin(P, c_int) -> c_int;
+    FPDFPageObj_SetBlendMode(P, *const c_char);
+    FPDFPageObjMark_GetName(P, *mut u16, c_ulong, *mut c_ulong) -> c_int;
+    FPDFPageObjMark_SetIntParam(P, P, P, *const c_char, c_int) -> c_int;
+    FPDFPageObjMark_GetParamIntValue(P, *const c_char, *mut c_int) -> c_int;
 }

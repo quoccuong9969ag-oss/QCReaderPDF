@@ -1,0 +1,252 @@
+//! Vẽ nét, khung bo góc và biểu tượng thẳng vào mảng điểm ảnh BGRA, có khử răng cưa.
+//! Biểu tượng là hình vẽ của app, tả bằng tọa độ trên lưới 24 x 24, nên sắc nét ở mọi độ phóng của màn hình.
+use qcf_pdf::ve::{cach_doan, Diem};
+
+/// Màu theo thứ tự đỏ, lục, lam.
+pub type Mau = [u8; 3];
+
+pub const TRANG: Mau = [255, 255, 255];
+pub const NEN: Mau = [246, 248, 251];
+pub const VIEN: Mau = [214, 220, 229];
+pub const CHU: Mau = [38, 50, 66];
+pub const CHU_MO: Mau = [104, 117, 134];
+/// Màu chính của app, và nền nhạt của nút đang bật.
+pub const CHINH: Mau = [29, 103, 205];
+pub const CHINH_NHAT: Mau = [222, 235, 252];
+pub const RE_CHUOT: Mau = [233, 239, 247];
+
+/// Mảng điểm ảnh BGRA cỡ w x h.
+pub struct Bang {
+    pub w: i32,
+    pub h: i32,
+    pub d: Vec<u8>,
+}
+
+fn tron(a: &mut [u8], m: Mau, phu: f32) {
+    let k = (phu.clamp(0.0, 1.0) * 256.0) as i32;
+    for (c, m) in a.iter_mut().zip([m[2], m[1], m[0]]) {
+        *c = (*c as i32 + ((m as i32 - *c as i32) * k >> 8)) as u8;
+    }
+}
+
+/// Vẽ các đường gấp khúc với nửa bề dày `nua`, đầu nét tròn, lên mảng BGRA cỡ w x h. `mau` theo thứ tự lam, lục, đỏ.
+pub fn to_net(a: &mut [u8], w: i32, h: i32, ds: &[Vec<Diem>], nua: f32, mau: [u8; 3]) {
+    let nua = nua.max(0.4);
+    let le = nua + 1.0;
+    let bien = ds.iter().flatten().fold([f32::MAX, f32::MAX, f32::MIN, f32::MIN], |b, p| [b[0].min(p.0), b[1].min(p.1), b[2].max(p.0), b[3].max(p.1)]);
+    let (x0, y0) = (((bien[0] - le).floor() as i32).max(0), ((bien[1] - le).floor() as i32).max(0));
+    let (x1, y1) = (((bien[2] + le).ceil() as i32).min(w), ((bien[3] + le).ceil() as i32).min(h));
+    if x1 <= x0 || y1 <= y0 {
+        return;
+    }
+    // Gom độ phủ trước rồi mới tô, để chỗ nối hai đoạn không bị tô hai lần
+    let rong = (x1 - x0) as usize;
+    let mut phu = vec![0u8; rong * (y1 - y0) as usize];
+    for v in ds {
+        for s in v.windows(2) {
+            let (p, q) = (s[0], s[1]);
+            let xs = ((p.0.min(q.0) - le) as i32).max(x0)..((p.0.max(q.0) + le).ceil() as i32).min(x1);
+            for y in ((p.1.min(q.1) - le) as i32).max(y0)..((p.1.max(q.1) + le).ceil() as i32).min(y1) {
+                for x in xs.clone() {
+                    let c = (nua + 0.5 - cach_doan((x as f32 + 0.5, y as f32 + 0.5), p, q)).clamp(0.0, 1.0);
+                    let o = &mut phu[(y - y0) as usize * rong + (x - x0) as usize];
+                    *o = (*o).max((c * 255.0) as u8);
+                }
+            }
+        }
+    }
+    for y in y0..y1 {
+        for x in x0..x1 {
+            let c = phu[(y - y0) as usize * rong + (x - x0) as usize];
+            if c > 0 {
+                let o = ((y * w + x) * 4) as usize;
+                tron(&mut a[o..o + 3], [mau[2], mau[1], mau[0]], c as f32 / 255.0);
+            }
+        }
+    }
+}
+
+impl Bang {
+    pub fn moi(w: i32, h: i32, nen: Mau) -> Self {
+        let (w, h) = (w.max(1), h.max(1));
+        Self { w, h, d: [nen[2], nen[1], nen[0], 255].repeat((w * h) as usize) }
+    }
+
+    /// Khung bo góc bán kính `r`: tô `nen`, viền `vien` dày `day`.
+    pub fn khung(&mut self, [x0, y0, x1, y1]: [f32; 4], r: f32, nen: Option<Mau>, vien: Option<(Mau, f32)>) {
+        let (cx, cy) = ((x0 + x1) / 2.0, (y0 + y1) / 2.0);
+        let (rx, ry) = ((x1 - x0) / 2.0, (y1 - y0) / 2.0);
+        let r = r.min(rx).min(ry);
+        for y in (y0.floor() as i32 - 1).max(0)..(y1.ceil() as i32 + 1).min(self.h) {
+            for x in (x0.floor() as i32 - 1).max(0)..(x1.ceil() as i32 + 1).min(self.w) {
+                let (dx, dy) = ((x as f32 + 0.5 - cx).abs() - rx + r, (y as f32 + 0.5 - cy).abs() - ry + r);
+                // Khoảng cách tới viền, âm khi ở trong
+                let d = dx.max(0.0).hypot(dy.max(0.0)) + dx.max(dy).min(0.0) - r;
+                let o = ((y * self.w + x) * 4) as usize;
+                let a = &mut self.d[o..o + 3];
+                if let Some(m) = nen {
+                    tron(a, m, 0.5 - d);
+                }
+                if let Some((m, day)) = vien {
+                    tron(a, m, (0.5 - d).min(d + day + 0.5));
+                }
+            }
+        }
+    }
+
+    /// Biểu tượng cỡ `co` điểm ảnh, góc trên trái ở (x, y). `mo`: nút đang tắt.
+    pub fn bieu_tuong(&mut self, b: &[Net], x: f32, y: f32, co: f32, mo: bool) {
+        let k = co / 24.0;
+        for n in b {
+            let m = if mo { [178, 187, 199] } else { n.0 };
+            let d = |p: &Diem| (x + p.0 * k, y + p.1 * k);
+            match &n.1 {
+                N(p) => self.net(&p.iter().map(d).collect::<Vec<_>>(), m, k),
+                T(cx, cy, r) => {
+                    let p: Vec<Diem> = (0..=24).map(|i| (i as f32 / 24.0 * std::f32::consts::TAU).sin_cos()).map(|(s, c)| d(&(cx + r * c, cy + r * s))).collect();
+                    self.net(&p, m, k);
+                }
+                C(cx, cy, r, tu, toi) => {
+                    let p: Vec<Diem> = (0..=16).map(|i| (tu + (toi - tu) * i as f32 / 16.0).to_radians().sin_cos()).map(|(s, c)| d(&(cx + r * c, cy + r * s))).collect();
+                    self.net(&p, m, k);
+                }
+                K(a, b, c, e, r) => self.khung([x + a * k, y + b * k, x + c * k, y + e * k], r * k, None, Some((m, 1.7 * k))),
+                D(a, b, c, e, r) => {
+                    // Nút tắt thì mảng màu chỉ còn xám nhạt
+                    let m = if mo { [226, 231, 237] } else { m };
+                    self.khung([x + a * k, y + b * k, x + c * k, y + e * k], r * k, Some(m), None)
+                }
+            }
+        }
+    }
+
+    fn net(&mut self, p: &[Diem], m: Mau, k: f32) {
+        to_net(&mut self.d, self.w, self.h, &[p.to_vec()], 0.85 * k, [m[2], m[1], m[0]]);
+    }
+}
+
+/// Một phần của biểu tượng.
+pub struct Net(pub Mau, pub Phan);
+pub enum Phan {
+    /// Đường gấp khúc.
+    N(&'static [Diem]),
+    /// Đường tròn: tâm và bán kính.
+    T(f32, f32, f32),
+    /// Cung tròn: tâm, bán kính, góc đầu và cuối.
+    C(f32, f32, f32, f32, f32),
+    /// Khung bo góc: trái, trên, phải, dưới, bán kính góc.
+    K(f32, f32, f32, f32, f32),
+    /// Mảng đặc bo góc.
+    D(f32, f32, f32, f32, f32),
+}
+use Phan::*;
+
+const X: Mau = [55, 71, 92];
+const L: Mau = CHINH;
+const L2: Mau = [201, 222, 250];
+const DO: Mau = [214, 56, 56];
+const D2: Mau = [252, 214, 212];
+const LUC: Mau = [30, 142, 84];
+const G2: Mau = [201, 238, 216];
+const VANG: Mau = [255, 214, 64];
+const CAM: Mau = [226, 122, 20];
+
+type B = &'static [Net];
+
+pub const MO: B = &[Net([255, 226, 150], D(3.0, 9.0, 21.0, 19.5, 2.0)), Net(CAM, N(&[(3.5, 18.5), (3.5, 5.0), (9.5, 5.0), (11.5, 7.5), (19.5, 7.5), (19.5, 10.5)])), Net(CAM, N(&[(3.5, 19.0), (6.5, 10.8), (22.0, 10.8), (19.0, 19.0), (3.5, 19.0)]))];
+pub const LUU: B = &[Net(L2, D(3.5, 3.5, 20.5, 20.5, 2.5)), Net(L, K(3.0, 3.0, 21.0, 21.0, 2.5)), Net(L, N(&[(7.5, 3.8), (7.5, 8.8), (15.5, 8.8), (15.5, 3.8)])), Net(L, N(&[(7.0, 20.0), (7.0, 13.5), (17.0, 13.5), (17.0, 20.0)]))];
+pub const HOAN_TAC: B = &[Net(L, N(&[(8.0, 4.5), (4.0, 8.5), (8.0, 12.5)])), Net(L, N(&[(4.0, 8.5), (14.5, 8.5)])), Net(L, C(14.5, 13.75, 5.25, -90.0, 90.0)), Net(L, N(&[(14.5, 19.0), (8.0, 19.0)]))];
+/// Bút chì trên dòng chữ.
+pub const SUA: B = &[Net(L2, D(3.0, 15.0, 13.0, 21.0, 1.0)), Net(X, N(&[(3.0, 5.0), (12.0, 5.0)])), Net(X, N(&[(3.0, 10.0), (9.0, 10.0)])), Net(L, N(&[(9.0, 20.0), (10.0, 15.8), (18.5, 7.3), (21.7, 10.5), (13.2, 19.0), (9.0, 20.0)])), Net(L, N(&[(16.4, 9.4), (19.6, 12.6)]))];
+pub const SUA_DOAN: B = &[Net(X, N(&[(3.0, 5.0), (20.0, 5.0)])), Net(X, N(&[(3.0, 9.5), (12.0, 9.5)])), Net(X, N(&[(3.0, 14.0), (8.0, 14.0)])), Net(X, N(&[(3.0, 18.5), (6.5, 18.5)])), Net(L, N(&[(9.5, 20.5), (10.5, 16.5), (18.0, 9.0), (21.0, 12.0), (13.5, 19.5), (9.5, 20.5)]))];
+pub const THEM_CHU: B = &[Net(X, N(&[(3.5, 8.0), (3.5, 5.0), (15.5, 5.0), (15.5, 8.0)])), Net(X, N(&[(9.5, 5.0), (9.5, 19.0)])), Net(X, N(&[(7.0, 19.0), (12.0, 19.0)])), Net(L, N(&[(18.0, 13.0), (18.0, 21.0)])), Net(L, N(&[(14.0, 17.0), (22.0, 17.0)]))];
+pub const TO_SANG: B = &[Net(VANG, D(2.5, 17.5, 21.5, 22.0, 1.0)), Net(X, N(&[(7.0, 14.5), (9.0, 9.5), (16.0, 2.8), (20.2, 7.0), (13.5, 14.0), (8.5, 16.0), (7.0, 14.5)])), Net(X, N(&[(9.0, 9.5), (13.5, 14.0)]))];
+pub const VE: B = &[Net(DO, C(6.5, 17.0, 3.3, 90.0, 300.0)), Net(DO, C(9.8, 11.4, 3.3, 120.0, -20.0)), Net(X, N(&[(12.5, 17.0), (13.3, 13.5), (19.0, 3.5), (22.0, 5.2), (16.0, 15.3), (12.5, 17.0)])), Net(DO, N(&[(6.5, 20.3), (20.0, 20.3)]))];
+pub const TRANG_: B = &[Net(L2, D(8.0, 3.0, 20.0, 18.0, 1.5)), Net(X, N(&[(8.0, 7.0), (4.5, 7.0), (4.5, 21.0), (15.5, 21.0), (15.5, 18.0)])), Net(L, K(7.5, 2.5, 20.5, 18.0, 1.5)), Net(L, N(&[(11.0, 7.5), (17.0, 7.5)])), Net(L, N(&[(11.0, 11.5), (17.0, 11.5)]))];
+pub const XUAT: B = &[Net(G2, D(4.0, 11.0, 20.0, 20.5, 2.0)), Net(LUC, N(&[(4.0, 12.0), (4.0, 20.5), (20.0, 20.5), (20.0, 12.0)])), Net(LUC, N(&[(12.0, 15.5), (12.0, 3.0)])), Net(LUC, N(&[(7.5, 7.5), (12.0, 3.0), (16.5, 7.5)]))];
+/// Khung quét với chữ A.
+pub const OCR: B = &[Net(L, N(&[(3.0, 8.0), (3.0, 3.0), (8.0, 3.0)])), Net(L, N(&[(16.0, 3.0), (21.0, 3.0), (21.0, 8.0)])), Net(L, N(&[(21.0, 16.0), (21.0, 21.0), (16.0, 21.0)])), Net(L, N(&[(8.0, 21.0), (3.0, 21.0), (3.0, 16.0)])), Net(X, N(&[(7.5, 17.0), (12.0, 6.5), (16.5, 17.0)])), Net(X, N(&[(9.2, 13.3), (14.8, 13.3)]))];
+pub const DUNG: B = &[Net(D2, D(4.0, 4.0, 20.0, 20.0, 3.0)), Net(DO, K(3.5, 3.5, 20.5, 20.5, 3.0)), Net(DO, N(&[(8.5, 8.5), (15.5, 15.5)])), Net(DO, N(&[(15.5, 8.5), (8.5, 15.5)]))];
+/// Hộp đồ nghề.
+pub const CONG_CU: B = &[Net([255, 232, 205], D(3.0, 8.0, 21.0, 20.0, 2.0)), Net(CAM, K(2.5, 7.5, 21.5, 20.5, 2.0)), Net(CAM, N(&[(8.5, 7.5), (8.5, 4.0), (15.5, 4.0), (15.5, 7.5)])), Net(CAM, N(&[(2.5, 13.0), (21.5, 13.0)])), Net(CAM, N(&[(12.0, 11.3), (12.0, 15.0)]))];
+pub const KINH: B = &[Net(CHU_MO, T(10.5, 10.5, 6.5)), Net(CHU_MO, N(&[(15.3, 15.3), (20.5, 20.5)]))];
+
+pub const THEM_ANH: B = &[Net(G2, D(3.0, 4.0, 21.0, 20.0, 2.0)), Net(LUC, K(2.5, 3.5, 21.5, 20.5, 2.0)), Net(LUC, N(&[(3.5, 18.0), (9.0, 11.5), (13.0, 16.0), (16.0, 13.0), (20.5, 18.0)])), Net(LUC, T(16.0, 8.3, 1.6))];
+pub const CHE: B = &[Net([224, 229, 236], D(4.0, 7.0, 20.0, 17.0, 1.0)), Net(X, K(3.0, 6.0, 21.0, 18.0, 1.5)), Net(X, N(&[(6.0, 17.0), (15.0, 7.0)])), Net(X, N(&[(11.0, 17.0), (20.0, 7.5)]))];
+pub const XOA_VUNG: B = &[Net([30, 34, 40], D(3.0, 5.0, 21.0, 12.0, 1.0)), Net(DO, N(&[(8.0, 15.0), (16.0, 21.5)])), Net(DO, N(&[(16.0, 15.0), (8.0, 21.5)]))];
+pub const GHEP: B = &[Net(X, K(3.0, 3.0, 14.0, 16.0, 1.5)), Net(L2, D(10.0, 8.0, 21.0, 21.0, 1.5)), Net(L, K(9.5, 7.5, 21.5, 21.5, 1.5)), Net(L, N(&[(15.5, 11.0), (15.5, 18.0)])), Net(L, N(&[(12.0, 14.5), (19.0, 14.5)]))];
+pub const TACH: B = &[Net(X, K(3.0, 3.0, 12.0, 21.0, 1.5)), Net(L, N(&[(12.5, 12.0), (21.0, 12.0)])), Net(L, N(&[(17.5, 8.5), (21.0, 12.0), (17.5, 15.5)]))];
+pub const XOAY_P: B = &[Net(L, C(12.0, 13.0, 7.0, -40.0, -320.0)), Net(L, N(&[(18.2, 3.5), (18.0, 8.8), (12.8, 8.6)]))];
+pub const XOAY_T: B = &[Net(L, C(12.0, 13.0, 7.0, -140.0, 140.0)), Net(L, N(&[(5.8, 3.5), (6.0, 8.8), (11.2, 8.6)]))];
+pub const LEN: B = &[Net(L, N(&[(12.0, 20.0), (12.0, 4.0)])), Net(L, N(&[(6.0, 10.0), (12.0, 4.0), (18.0, 10.0)]))];
+pub const XUONG: B = &[Net(L, N(&[(12.0, 4.0), (12.0, 20.0)])), Net(L, N(&[(6.0, 14.0), (12.0, 20.0), (18.0, 14.0)]))];
+pub const THUNG_RAC: B = &[Net(D2, D(6.0, 7.0, 18.0, 21.0, 1.5)), Net(DO, N(&[(4.0, 6.5), (20.0, 6.5)])), Net(DO, N(&[(9.0, 6.0), (9.0, 3.0), (15.0, 3.0), (15.0, 6.0)])), Net(DO, N(&[(6.0, 7.0), (7.0, 21.0), (17.0, 21.0), (18.0, 7.0)])), Net(DO, N(&[(10.3, 11.0), (10.6, 17.0)])), Net(DO, N(&[(13.7, 11.0), (13.4, 17.0)]))];
+pub const COT: B = &[Net(L2, D(3.5, 4.5, 9.5, 19.5, 1.0)), Net(L, K(3.0, 4.0, 21.0, 20.0, 2.0)), Net(L, N(&[(9.7, 4.5), (9.7, 19.5)]))];
+pub const KHUNG: B = &[Net(L2, D(14.5, 4.5, 20.5, 19.5, 1.0)), Net(L, K(3.0, 4.0, 21.0, 20.0, 2.0)), Net(L, N(&[(14.3, 4.5), (14.3, 19.5)]))];
+pub const EXCEL: B = &[Net(G2, D(3.0, 4.0, 21.0, 20.0, 1.5)), Net(LUC, K(2.5, 3.5, 21.5, 20.5, 1.5)), Net(LUC, N(&[(3.0, 9.0), (21.0, 9.0)])), Net(LUC, N(&[(3.0, 14.8), (21.0, 14.8)])), Net(LUC, N(&[(9.0, 4.0), (9.0, 20.0)]))];
+pub const WORD: B = &[Net(L2, D(4.5, 2.5, 19.5, 21.5, 1.5)), Net(L, K(4.0, 2.0, 20.0, 22.0, 1.5)), Net(L, N(&[(7.0, 8.0), (9.3, 16.0), (12.0, 9.0), (14.7, 16.0), (17.0, 8.0)]))];
+pub const VAN_BAN: B = &[Net(X, K(4.0, 2.0, 20.0, 22.0, 1.5)), Net(X, N(&[(7.5, 7.0), (16.5, 7.0)])), Net(X, N(&[(7.5, 12.0), (16.5, 12.0)])), Net(X, N(&[(7.5, 17.0), (13.0, 17.0)]))];
+pub const NHAN: B = &[Net([255, 232, 205], D(4.0, 5.0, 16.0, 19.0, 1.5)), Net(CAM, N(&[(3.5, 5.0), (15.0, 5.0), (21.5, 12.0), (15.0, 19.0), (3.5, 19.0), (3.5, 5.0)])), Net(CAM, T(15.3, 12.0, 1.3)), Net(CAM, N(&[(6.5, 10.0), (11.0, 10.0)])), Net(CAM, N(&[(6.5, 14.0), (11.0, 14.0)]))];
+pub const KIEM: B = &[Net(LUC, N(&[(3.0, 6.5), (5.0, 8.5), (8.5, 4.0)])), Net(LUC, N(&[(3.0, 15.5), (5.0, 17.5), (8.5, 13.0)])), Net(X, N(&[(12.0, 6.5), (21.0, 6.5)])), Net(X, N(&[(12.0, 15.5), (21.0, 15.5)]))];
+pub const TIM_NHIEU: B = &[Net(CAM, N(&[(11.0, 19.0), (3.0, 19.0), (3.0, 5.0), (8.5, 5.0), (10.5, 7.5), (20.0, 7.5), (20.0, 10.0)])), Net(L, T(15.5, 15.0, 4.0)), Net(L, N(&[(18.4, 18.0), (21.5, 21.5)]))];
+pub const SO_SANH: B = &[Net(X, K(2.5, 4.0, 10.5, 20.0, 1.0)), Net(L2, D(13.5, 4.0, 21.5, 20.0, 1.0)), Net(L, K(13.5, 4.0, 21.5, 20.0, 1.0)), Net(X, N(&[(5.0, 9.0), (8.0, 9.0)])), Net(X, N(&[(5.0, 14.0), (8.0, 14.0)])), Net(DO, N(&[(16.0, 9.0), (19.0, 9.0)])), Net(L, N(&[(16.0, 14.0), (19.0, 14.0)]))];
+pub const SUA_HONG: B = &[Net(X, N(&[(13.0, 21.0), (4.5, 21.0), (4.5, 3.0), (14.0, 3.0), (18.5, 7.5), (18.5, 11.0)])), Net(X, N(&[(13.5, 3.5), (13.5, 8.0), (18.0, 8.0)])), Net(LUC, N(&[(18.0, 13.5), (18.0, 21.5)])), Net(LUC, N(&[(14.0, 17.5), (22.0, 17.5)]))];
+pub const CHEP: B = &[Net(X, N(&[(7.0, 16.0), (3.5, 16.0), (3.5, 3.0), (15.0, 3.0), (15.0, 6.5)])), Net(L2, D(8.5, 8.0, 20.5, 21.0, 1.5)), Net(L, K(8.0, 7.5, 21.0, 21.5, 1.5))];
+pub const TU_DIEN: B = &[Net(L2, D(5.0, 3.0, 19.0, 21.0, 1.5)), Net(L, K(4.5, 2.5, 19.5, 21.5, 1.5)), Net(L, N(&[(8.5, 3.0), (8.5, 21.0)])), Net(L, N(&[(11.5, 8.0), (16.5, 8.0)]))];
+pub const GIOI_THIEU: B = &[Net(L, T(12.0, 12.0, 9.0)), Net(L, N(&[(12.0, 11.0), (12.0, 16.5)])), Net(L, N(&[(12.0, 7.5), (12.01, 7.5)]))];
+pub const VUA_NGANG: B = &[Net(X, K(3.0, 4.0, 21.0, 20.0, 2.0)), Net(L, N(&[(6.0, 12.0), (18.0, 12.0)])), Net(L, N(&[(8.8, 9.2), (6.0, 12.0), (8.8, 14.8)])), Net(L, N(&[(15.2, 9.2), (18.0, 12.0), (15.2, 14.8)]))];
+pub const CONG: B = &[Net(X, N(&[(12.0, 5.5), (12.0, 18.5)])), Net(X, N(&[(5.5, 12.0), (18.5, 12.0)]))];
+pub const TRU: B = &[Net(X, N(&[(5.5, 12.0), (18.5, 12.0)]))];
+pub const DONG: B = &[Net(X, N(&[(6.5, 6.5), (17.5, 17.5)])), Net(X, N(&[(17.5, 6.5), (6.5, 17.5)]))];
+pub const XONG: B = &[Net(TRANG, N(&[(4.5, 12.5), (9.5, 17.5), (19.5, 6.5)]))];
+
+pub const DAM: B = &[Net(X, N(&[(7.5, 4.5), (7.5, 19.5)])), Net(X, N(&[(8.8, 4.5), (8.8, 19.5)])), Net(X, N(&[(8.0, 4.5), (13.0, 4.5)])), Net(X, C(13.0, 8.1, 3.6, -90.0, 90.0)), Net(X, C(12.6, 8.1, 3.0, -90.0, 90.0)), Net(X, N(&[(8.0, 11.7), (13.5, 11.7)])), Net(X, C(13.5, 15.6, 3.9, -90.0, 90.0)), Net(X, C(13.0, 15.6, 3.2, -90.0, 90.0)), Net(X, N(&[(8.0, 19.5), (13.5, 19.5)]))];
+pub const NGHIENG: B = &[Net(X, N(&[(10.0, 4.5), (18.0, 4.5)])), Net(X, N(&[(6.0, 19.5), (14.0, 19.5)])), Net(X, N(&[(14.0, 4.5), (10.0, 19.5)]))];
+pub const MAU_KHAC: B = &[Net(DO, D(3.5, 3.5, 11.0, 11.0, 2.0)), Net([42, 157, 92], D(13.0, 3.5, 20.5, 11.0, 2.0)), Net(L, D(3.5, 13.0, 11.0, 20.5, 2.0)), Net(VANG, D(13.0, 13.0, 20.5, 20.5, 2.0))];
+pub const BUT: B = &[Net(L, C(7.0, 14.0, 3.5, 180.0, 0.0)), Net(L, C(14.0, 14.0, 3.5, 180.0, 0.0)), Net(L, N(&[(17.5, 14.0), (20.5, 10.0)]))];
+pub const DUONG: B = &[Net(L, N(&[(4.5, 19.5), (19.5, 4.5)]))];
+pub const MUI_TEN: B = &[Net(L, N(&[(4.5, 19.5), (19.5, 4.5)])), Net(L, N(&[(11.0, 4.5), (19.5, 4.5), (19.5, 13.0)]))];
+pub const HINH_KHUNG: B = &[Net(L, K(3.5, 5.5, 20.5, 18.5, 1.0))];
+pub const ELIP: B = &[Net(L, T(12.0, 12.0, 7.8))];
+pub const TAY: B = &[Net(D2, N(&[(8.0, 15.0), (14.5, 8.5)])), Net(DO, N(&[(9.0, 20.0), (4.0, 15.0), (14.5, 4.5), (20.5, 10.5), (11.0, 20.0), (9.0, 20.0)])), Net(DO, N(&[(9.0, 10.0), (15.0, 16.0)])), Net(DO, N(&[(11.0, 20.0), (20.0, 20.0)]))];
+
+#[cfg(test)]
+mod kiem {
+    use super::*;
+
+    #[test]
+    fn net_dam_giua_va_khong_tran_ra_ngoai() {
+        let mut b = Bang::moi(40, 20, TRANG);
+        to_net(&mut b.d, 40, 20, &[vec![(-10.0, 10.0), (30.0, 10.0), (30.0, 60.0)]], 2.0, [0, 0, 255]);
+        let d = |x: i32, y: i32| b.d[((y * 40 + x) * 4 + 1) as usize];
+        assert_eq!((d(0, 9), d(20, 10), d(30, 19)), (0, 0, 0));
+        assert_eq!((d(20, 4), d(36, 10)), (255, 255));
+    }
+
+    #[test]
+    fn khung_bo_goc() {
+        let mut b = Bang::moi(20, 20, TRANG);
+        b.khung([0.0, 0.0, 20.0, 20.0], 6.0, Some(CHINH), None);
+        let d = |x: i32, y: i32| b.d[((y * 20 + x) * 4 + 2) as usize];
+        assert_eq!((d(0, 0), d(10, 10), d(10, 0)), (255, CHINH[0], CHINH[0]));
+    }
+
+    /// Xuất bảng biểu tượng để xem bằng mắt.
+    #[test]
+    #[ignore = "cần QCF_XEM=đường dẫn file PNG"]
+    fn xem_bieu_tuong() {
+        let ds: &[B] = &[MO, LUU, HOAN_TAC, SUA, SUA_DOAN, THEM_CHU, TO_SANG, VE, TRANG_, XUAT, OCR, DUNG, CONG_CU, KINH, THEM_ANH, CHE, XOA_VUNG, GHEP, TACH, XOAY_P, XOAY_T, LEN, XUONG, THUNG_RAC, COT, KHUNG, EXCEL, WORD, VAN_BAN, NHAN, KIEM, TIM_NHIEU, SO_SANH, SUA_HONG, CHEP, TU_DIEN, GIOI_THIEU, VUA_NGANG, CONG, TRU, DONG, DAM, NGHIENG, MAU_KHAC, BUT, DUONG, MUI_TEN, HINH_KHUNG, ELIP, TAY];
+        let mut b = Bang::moi(960, 600, TRANG);
+        for (n, i) in ds.iter().enumerate() {
+            let (x, y) = ((n % 12) as f32 * 80.0 + 8.0, (n / 12) as f32 * 118.0 + 8.0);
+            b.bieu_tuong(i, x, y, 64.0, false);
+            b.bieu_tuong(i, x, y + 74.0, 24.0, false);
+            b.bieu_tuong(i, x + 34.0, y + 74.0, 24.0, true);
+        }
+        let a = image::RgbImage::from_fn(960, 600, |x, y| {
+            let o = ((y * 960 + x) * 4) as usize;
+            image::Rgb([b.d[o + 2], b.d[o + 1], b.d[o]])
+        });
+        a.save(std::env::var("QCF_XEM").unwrap()).unwrap();
+    }
+}

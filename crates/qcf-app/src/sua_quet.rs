@@ -245,9 +245,15 @@ impl Loi {
         let k = self.trang[i].kq.as_ref().context("Trang chưa OCR")?;
         let cu: Vec<Tu> = ds.iter().map(|&j| k.tu[j].clone()).collect();
         let moi: Vec<&str> = chu.split_whitespace().collect();
-        let khac = cho_khac(&cu.iter().map(|w| w.c.as_str()).collect::<Vec<_>>(), &moi);
+        let doi = self.doi_kieu;
+        // Đổi kiểu chữ thì viết lại cả dòng, không chỉ từ có chữ khác
+        let khac = if doi.khong() || moi.is_empty() { cho_khac(&cu.iter().map(|w| w.c.as_str()).collect::<Vec<_>>(), &moi) } else { vec![[0, cu.len(), 0, moi.len()]] };
         if khac.is_empty() || cu.is_empty() {
             return Ok(None);
+        }
+        // Viết lại cả dòng là đưa cả chữ OCR lên trang: chữ chưa ai xác nhận thì không được phép
+        if !doi.khong() && cu.iter().any(|w| (w.nghi || w.so_lieu) && moi.contains(&w.c.as_str())) {
+            bail!("Dòng này còn chữ hoặc số chưa soát. Hãy soát xong (F8) rồi mới đổi kiểu chữ, để chữ đọc sai không bị ghi lên trang.");
         }
         let n = cu.len();
         let t = self.tl.as_ref().context("Chưa mở file nào")?;
@@ -258,7 +264,12 @@ impl Loi {
         let diem = self.trang[i].rong / a.width() as f32;
         let dpi = 72.0 / diem;
         let rong_trang = self.trang[i].rong;
-        let kh = khop_kieu(&self.pdf, &a, dpi, &cu, &k.tu)?;
+        let mut kh = khop_kieu(&self.pdf, &a, dpi, &cu, &k.tu)?;
+        kh.kieu = doi.ap(kh.kieu);
+        if doi.ho.is_some() {
+            // Độ kéo ngang đo theo font giống bản quét, không dùng được cho font khác
+            kh.keo = 1.0;
+        }
         let cach = kh.kieu.co * 0.27;
         let mut do_chu = self.pdf.moi();
         let mut rong = |s: &str| do_chu.do_rong(s, &kh.kieu).map(|r| r * kh.keo);
@@ -421,16 +432,13 @@ impl Loi {
 
 #[cfg(test)]
 mod kiem {
+    use crate::loi::kiem::pdf;
+    use qcf_pdf::sua::DoiKieu;
     use crate::loi::{CheDo, Loi};
     use image::{Rgb, RgbImage};
     use qcf_ocr::{Hop, KetQuaTrang, Tu};
-    use qcf_pdf::{sua::Kieu, Pdf};
-    use std::sync::OnceLock;
+    use qcf_pdf::sua::Kieu;
 
-    fn pdf() -> Pdf {
-        static P: OnceLock<Pdf> = OnceLock::new();
-        P.get_or_init(|| Pdf::mo(&qcf_ocr::CongCu::tim().pdfium).unwrap()).clone()
-    }
     const D: f32 = 300.0;
 
     /// Trang quét giả ở 300 dpi: chữ xám đậm trên nền ngà có nhiễu, mỗi từ có hộp ôm sát nét mực.
@@ -540,6 +548,29 @@ mod kiem {
         assert!(toi(&sau).abs_diff(toi(&truoc)) < 25);
         assert!(l.hoan_tac().unwrap());
         assert_eq!(khac(&truoc, &anh(&l), [0.0, 0.0, 595.0, 842.0], 0), 0);
+    }
+
+    #[test]
+    fn doi_kieu_ca_dong_quet() {
+        let mut l = quet("kieu", &[(72.0, 100.0, "Độ ẩm đạt yêu cầu", kieu(1, false, 12.0))], &[]);
+        let h = cac_tu(&l)[0].hop;
+        let truoc = anh(&l);
+        let doi = |l: &mut Loi| {
+            let (c, _) = l.bat_dau_sua(0, (h[0] + h[2]) / 2.0, (h[1] + h[3]) / 2.0).unwrap().unwrap();
+            l.doi_kieu = DoiKieu { mau: Some([200, 0, 0]), dam: Some(true), ..Default::default() };
+            l.xong_sua(&c)
+        };
+        // Còn chữ chưa soát thì từ chối và không đổi gì
+        l.trang[0].kq.as_mut().unwrap().tu[1].nghi = true;
+        assert!(doi(&mut l).is_err());
+        assert_eq!(anh(&l), truoc);
+        l.trang[0].kq.as_mut().unwrap().tu[1].nghi = false;
+        doi(&mut l).unwrap();
+        assert_eq!(chu(&l), "Độ ẩm đạt yêu cầu");
+        let sau = anh(&l);
+        let dem = |a: &RgbImage, f: fn(&Rgb<u8>) -> bool| a.pixels().filter(|p| f(p)).count();
+        assert!(dem(&sau, |p| p[0] > 150 && p[1] < 60) > 300, "chữ mới phải màu đỏ");
+        assert_eq!(dem(&sau, |p| p[0] < 90), 0, "không còn chữ đen cũ lòi ra");
     }
 
     #[test]

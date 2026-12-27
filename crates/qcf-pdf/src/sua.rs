@@ -1,6 +1,6 @@
 //! Sửa nội dung trang: sửa và thêm chữ, thêm ảnh, che vùng, lớp chữ ẩn sau OCR.
 use crate::{ffi::{DocTep, MaTran, P}, rong16, Hop, TaiLieu, Trang, TuPdf};
-use anyhow::{bail, Result};
+use anyhow::{bail, Context, Result};
 use image::RgbImage;
 use std::os::raw::{c_char, c_int, c_uint, c_ulong, c_void};
 
@@ -29,7 +29,7 @@ extern "C" fn doc_khuc(nguon: *mut c_void, vt: c_ulong, ra: *mut u8, n: c_ulong)
 /// Kiểu chữ của phần thêm vào hoặc thay thế.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Kieu {
-    /// 0 không chân, 1 có chân, 2 đều cột.
+    /// 0 không chân, 1 có chân, 2 đều cột; từ 3 là font của máy đã nạp bằng `Pdf::dat_font`.
     pub ho: u8,
     pub dam: bool,
     pub nghieng: bool,
@@ -42,9 +42,36 @@ impl Default for Kieu {
     }
 }
 impl Kieu {
-    fn so(&self) -> usize {
-        self.ho.min(2) as usize * 4 + self.dam as usize + self.nghieng as usize * 2
+    pub(crate) fn so(&self) -> usize {
+        self.ho as usize * 4 + self.dam as usize + self.nghieng as usize * 2
     }
+}
+
+/// Những điểm người dùng muốn đổi ở kiểu chữ; None là giữ như cũ.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct DoiKieu {
+    pub ho: Option<u8>,
+    pub dam: Option<bool>,
+    pub nghieng: Option<bool>,
+    pub co: Option<f32>,
+    pub mau: Option<[u8; 3]>,
+}
+impl DoiKieu {
+    pub fn khong(&self) -> bool {
+        *self == Self::default()
+    }
+    /// Phải viết lại bằng font khác, không chỉ đổi cỡ hay màu.
+    pub fn doi_font(&self) -> bool {
+        self.ho.is_some() || self.dam.is_some() || self.nghieng.is_some()
+    }
+    pub fn ap(&self, k: Kieu) -> Kieu {
+        Kieu { ho: self.ho.unwrap_or(k.ho), dam: self.dam.unwrap_or(k.dam), nghieng: self.nghieng.unwrap_or(k.nghieng), co: self.co.unwrap_or(k.co), mau: self.mau.unwrap_or(k.mau) }
+    }
+}
+
+/// Chữ thuộc bộ chữ mà app hỗ trợ khi viết lên trang.
+pub(crate) fn trong_bo_chu(c: char) -> bool {
+    matches!(c as u32, 0x20..=0x7E | 0xA0..=0x24F | 0x300..=0x309 | 0x323 | 0x1E00..=0x1EFF | 0x2010..=0x205F | 0x20AB | 0x2122 | 0x2264 | 0x2265 | 0x2212 | 0x25A0 | 0x25CF)
 }
 
 /// Một dòng chữ sửa được.
@@ -53,6 +80,8 @@ pub struct DongSua {
     pub chu: String,
     pub hop: Hop,
     pub kieu: Kieu,
+    /// Tên font trong file, bỏ phần đầu do phần mềm tạo PDF thêm vào.
+    pub ten_font: String,
     /// Chân chữ của dòng trên màn hình.
     pub chan: f32,
     /// Số thứ tự các đối tượng chữ trên trang.
@@ -145,18 +174,26 @@ impl TaiLieu {
         String::from_utf16_lossy(&b).trim_end_matches('\0').to_string()
     }
 
-    fn hop_dt(&self, t: &Trang, o: P) -> Hop {
+    pub(crate) fn hop_dt(&self, t: &Trang, o: P) -> Hop {
         let (mut l, mut b, mut r, mut u) = (0f32, 0f32, 0f32, 0f32);
         unsafe { (self.h().FPDFPageObj_GetBounds)(o, &mut l, &mut b, &mut r, &mut u) };
         t.hop_ra(l, b, r, u)
     }
 
+    unsafe fn ten_font(&self, fo: P) -> String {
+        let mut ten = [0u8; 200];
+        (self.h().FPDFFont_GetBaseFontName)(fo, ten.as_mut_ptr() as *mut c_char, ten.len());
+        let ten = String::from_utf8_lossy(&ten).trim_end_matches('\0').to_string();
+        match ten.split_once('+') {
+            Some((a, b)) if a.len() == 6 => b.into(),
+            _ => ten,
+        }
+    }
+
     unsafe fn kieu_dt(&self, o: P) -> Kieu {
         let f = self.h();
         let fo = (f.FPDFTextObj_GetFont)(o);
-        let mut ten = [0u8; 200];
-        (f.FPDFFont_GetBaseFontName)(fo, ten.as_mut_ptr() as *mut c_char, ten.len());
-        let ten = String::from_utf8_lossy(&ten).trim_end_matches('\0').to_lowercase();
+        let ten = self.ten_font(fo).to_lowercase();
         let co = (f.FPDFFont_GetFlags)(fo).max(0);
         let (mut r, mut g, mut b, mut a) = (0, 0, 0, 0);
         (f.FPDFPageObj_GetFillColor)(o, &mut r, &mut g, &mut b, &mut a);
@@ -238,7 +275,8 @@ impl TaiLieu {
                 d.hop = [d.hop[0].min(m.hop[0]), d.hop[1].min(m.hop[1]), d.hop[2].max(m.hop[2]), d.hop[3].max(m.hop[3])];
                 d.dt.push(m.k);
             } else {
-                dong.push((DongSua { chu: m.chu.clone(), hop: m.hop, kieu: m.kieu, chan: m.chan, dt: vec![m.k], manh: vec![(m.chu, false)] }, 0.0));
+                let ten_font = unsafe { self.ten_font((f.FPDFTextObj_GetFont)((f.FPDFPage_GetObject)(t.p, m.k))) };
+                dong.push((DongSua { chu: m.chu.clone(), hop: m.hop, kieu: m.kieu, ten_font, chan: m.chan, dt: vec![m.k], manh: vec![(m.chu, false)] }, 0.0));
             }
         }
         let mut ra: Vec<DongSua> = dong.into_iter().map(|d| d.0).collect();
@@ -254,7 +292,11 @@ impl TaiLieu {
         if let Some(f) = self.font.get(&so) {
             return Ok(*f);
         }
-        let d = FONT[so];
+        let ngoai = self.pdf.font_ngoai(k);
+        let d = match &ngoai {
+            Some(f) => &f.d,
+            None => *FONT.get(so).context("Chưa nạp font đã chọn")?,
+        };
         let f = unsafe { (self.h().FPDFText_LoadFont)(self.doc, d.as_ptr(), d.len() as c_uint, 2, 1) };
         if f.is_null() {
             bail!("Không nạp được font đi kèm");
@@ -265,7 +307,16 @@ impl TaiLieu {
 
     /// Mọi chữ có trong font đi kèm hay không.
     pub fn font_du_chu(s: &str) -> bool {
-        s.chars().all(|c| matches!(c as u32, 0x20..=0x7E | 0xA0..=0x24F | 0x300..=0x309 | 0x323 | 0x1E00..=0x1EFF | 0x2010..=0x205F | 0x20AB | 0x2122 | 0x2264 | 0x2265 | 0x2212 | 0x25A0 | 0x25CF))
+        s.chars().all(trong_bo_chu)
+    }
+
+    /// Font của kiểu `k` viết được mọi chữ trong `s`. Lỗi thì nói rõ chữ nào thiếu.
+    fn xet_chu(&self, k: &Kieu, s: &str) -> Result<()> {
+        let ngoai = self.pdf.font_ngoai(k);
+        match s.chars().find(|c| !ngoai.as_ref().map_or_else(|| trong_bo_chu(*c), |f| f.chu.contains(c))) {
+            Some(c) => bail!("Font đang chọn không có chữ \"{c}\". Hãy chọn font khác hoặc bỏ chữ này."),
+            None => Ok(()),
+        }
     }
 
     unsafe fn dat_mau(&self, o: P, m: [u8; 3]) {
@@ -348,9 +399,7 @@ impl TaiLieu {
                 let moi = match self.font_goc_du(&t, goc, &giua).then(|| tao(goc)).flatten() {
                     Some(o) => o,
                     None => {
-                        if !Self::font_du_chu(&giua) {
-                            bail!("Có ký tự mà font đi kèm không hỗ trợ");
-                        }
+                        self.xet_chu(&cu.kieu, &giua)?;
                         thay_font = true;
                         tao(kem).ok_or_else(|| anyhow::anyhow!("Không tạo được chữ"))?
                     }
@@ -374,6 +423,71 @@ impl TaiLieu {
         }
     }
 
+    /// Như `sua_dong`, đổi luôn kiểu chữ của cả dòng. Chỉ đổi cỡ và màu thì font gốc được giữ nguyên.
+    pub fn sua_dong_kieu(&mut self, i: usize, cu: &DongSua, chu: &str, doi: &DoiKieu) -> Result<KetQuaSua> {
+        let chu = chu.split_whitespace().collect::<Vec<_>>().join(" ");
+        if doi.khong() || chu.is_empty() {
+            return self.sua_dong(i, cu, &chu);
+        }
+        let k = doi.ap(cu.kieu);
+        if doi.doi_font() {
+            let pdf = self.pdf.clone();
+            let _g = pdf.giu();
+            self.xet_chu(&k, &chu)?;
+            let fo = self.font_kem(&k)?;
+            let t = self.trang(i)?;
+            let f = self.h();
+            unsafe {
+                let ds: Vec<P> = cu.dt.iter().map(|&k| (f.FPDFPage_GetObject)(t.p, k)).collect();
+                if ds.iter().any(|o| o.is_null() || (f.FPDFPageObj_GetType)(*o) != 1) {
+                    bail!("Trang đã thay đổi, hãy chọn lại dòng");
+                }
+                let mut m = MaTran::default();
+                (f.FPDFPageObj_GetMatrix)(ds[0], &mut m);
+                let o = (f.FPDFPageObj_CreateTextObj)(self.doc, fo, k.co);
+                (f.FPDFText_SetText)(o, rong16(&chu).as_ptr());
+                (f.FPDFPageObj_SetMatrix)(o, &t.ma_tran_chu(t.ra(m.e, m.f).0, cu.chan, 1.0));
+                self.dat_mau(o, k.mau);
+                if (f.FPDFPage_InsertObjectAtIndex)(t.p, o, cu.dt[0] as usize) == 0 {
+                    (f.FPDFPage_InsertObject)(t.p, o);
+                }
+                let h = self.hop_dt(&t, o);
+                for o in ds {
+                    (f.FPDFPage_RemoveObject)(t.p, o);
+                    (f.FPDFPageObj_Destroy)(o);
+                }
+                self.sinh_noi_dung(&t)?;
+                return Ok(KetQuaSua { thay_font: false, rong_cu: cu.hop[2] - cu.hop[0], rong_moi: h[2] - h[0] });
+            }
+        }
+        // Đổi chữ trước, rồi tô màu và phóng to thu nhỏ ngay trên các đối tượng của dòng
+        let mut r = if chu == cu.chu { KetQuaSua { thay_font: false, rong_cu: cu.hop[2] - cu.hop[0], rong_moi: cu.hop[2] - cu.hop[0] } } else { self.sua_dong(i, cu, &chu)? };
+        let _g = self.pdf.giu();
+        let t = self.trang(i)?;
+        let f = self.h();
+        let d = self.dong_sua_trong(&t).into_iter().filter(|d| (d.chan - cu.chan).abs() < 1.0 && d.hop[0] < cu.hop[2] && d.hop[2] > cu.hop[0]).min_by(|a, b| (a.hop[0] - cu.hop[0]).abs().total_cmp(&(b.hop[0] - cu.hop[0]).abs())).context("Không tìm lại được dòng vừa sửa")?;
+        let phong = k.co / cu.kieu.co.max(1.0);
+        unsafe {
+            let ds: Vec<P> = d.dt.iter().map(|&k| (f.FPDFPage_GetObject)(t.p, k)).collect();
+            let mut m = MaTran::default();
+            (f.FPDFPageObj_GetMatrix)(ds[0], &mut m);
+            let s = phong as f64;
+            for o in ds {
+                if let Some(m) = doi.mau {
+                    self.dat_mau(o, m);
+                }
+                if doi.co.is_some() {
+                    (f.FPDFPageObj_Transform)(o, s, 0.0, 0.0, s, m.e as f64 * (1.0 - s), m.f as f64 * (1.0 - s));
+                }
+            }
+        }
+        self.sinh_noi_dung(&t)?;
+        if doi.co.is_some() {
+            r.rong_moi *= phong;
+        }
+        Ok(r)
+    }
+
     /// Thêm một dòng chữ, chân chữ trái ở (x, y). Trả về độ rộng.
     pub fn them_chu(&mut self, i: usize, x: f32, y: f32, chu: &str, kieu: &Kieu) -> Result<f32> {
         self.them_nhieu_chu(i, &[(x, y, chu, *kieu)])
@@ -392,9 +506,7 @@ impl TaiLieu {
     }
 
     fn viet(&mut self, i: usize, ds: &[((f32, f32, &str, Kieu), f32)], doc: f32) -> Result<f32> {
-        if !ds.iter().all(|d| Self::font_du_chu(d.0 .2)) {
-            bail!("Có ký tự mà font đi kèm không hỗ trợ");
-        }
+        ds.iter().try_for_each(|d| self.xet_chu(&d.0 .3, d.0 .2))?;
         let pdf = self.pdf.clone();
         let _g = pdf.giu();
         let fo = ds.iter().map(|d| self.font_kem(&d.0 .3)).collect::<Result<Vec<P>>>()?;
@@ -487,9 +599,15 @@ impl TaiLieu {
     /// Thay chữ của cả đoạn, tự xuống dòng trong bề ngang cũ. Xuống dòng trong `chu` được giữ.
     /// Không đủ chỗ thì trả về lỗi và không thay đổi gì trên trang.
     pub fn sua_doan(&mut self, i: usize, cu: &DoanSua, chu: &str) -> Result<KetQuaSua> {
+        self.sua_doan_kieu(i, cu, chu, &DoiKieu::default())
+    }
+
+    /// Như `sua_doan`, đổi luôn kiểu chữ của cả đoạn.
+    pub fn sua_doan_kieu(&mut self, i: usize, cu: &DoanSua, chu: &str, doi: &DoiKieu) -> Result<KetQuaSua> {
         let pdf = self.pdf.clone();
         let _g = pdf.giu();
-        let (dau, k) = (&cu.dong[0], cu.dong[0].kieu);
+        let (dau, k) = (&cu.dong[0], doi.ap(cu.dong[0].kieu));
+        let phong = k.co / dau.kieu.co.max(1.0);
         let kem = self.font_kem(&k)?;
         let t = self.trang(i)?;
         let f = self.h();
@@ -501,11 +619,14 @@ impl TaiLieu {
             }
             let goc = (f.FPDFTextObj_GetFont)(ds[0]);
             let phang = chu.split_whitespace().collect::<Vec<_>>().join(" ");
-            let thay_font = !phang.is_empty() && !self.font_goc_du(&t, goc, &phang);
-            if thay_font && !Self::font_du_chu(&phang) {
-                bail!("Có ký tự mà font đi kèm không hỗ trợ");
+            let thieu = !phang.is_empty() && !self.font_goc_du(&t, goc, &phang);
+            let viet_kem = thieu || doi.doi_font();
+            if viet_kem {
+                self.xet_chu(&k, &phang)?;
             }
-            let fo = if thay_font { kem } else { goc };
+            // Người dùng tự chọn font thì không cần báo là đã thay
+            let thay_font = thieu && !doi.doi_font();
+            let fo = if viet_kem { kem } else { goc };
             // Xuống dòng
             let le = cu.dong[1..].iter().map(|d| d.hop[0]).fold(f32::MAX, f32::min).min(dau.hop[0]);
             let thut = if cu.dong.len() > 1 { dau.hop[0] - le } else { 0.0 };
@@ -530,7 +651,7 @@ impl TaiLieu {
                 dong.push((x, d));
             }
             // Khoảng cách dòng theo đoạn cũ
-            let buoc = if cu.dong.len() > 1 { (cu.dong[cu.dong.len() - 1].chan - dau.chan) / (cu.dong.len() - 1) as f32 } else { k.co * 1.2 };
+            let buoc = if cu.dong.len() > 1 { (cu.dong[cu.dong.len() - 1].chan - dau.chan) / (cu.dong.len() - 1) as f32 * phong } else { k.co * 1.2 };
             if !dong.is_empty() {
                 let day = dau.chan + buoc * (dong.len() - 1) as f32 + k.co * 0.25;
                 let cho = self.cho_trong(&t, &ds, hop);

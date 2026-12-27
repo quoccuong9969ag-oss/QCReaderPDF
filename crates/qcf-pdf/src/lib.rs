@@ -6,17 +6,19 @@ use anyhow::{anyhow, bail, Context, Result};
 use image::RgbImage;
 use std::{collections::HashMap, ffi::CString, os::raw::{c_int, c_ulong, c_void}, path::{Path, PathBuf}, ptr::null_mut, sync::{Arc, Mutex, MutexGuard}};
 
+pub mod cat_font;
 mod cuu;
 mod ffi;
 pub mod sua;
 mod tia;
+pub mod ve;
 pub use cuu::BaoCao;
 use ffi::{GhiTep, Ham, MaTran, P};
 
 pub type Hop = [f32; 4];
 
 /// PDFium không chạy được trên nhiều luồng cùng lúc: mọi lời gọi đi qua một khóa.
-struct Khoa(Mutex<()>, Ham);
+struct Khoa(Mutex<()>, Ham, Mutex<HashMap<usize, Arc<cat_font::FontGon>>>);
 unsafe impl Send for Khoa {}
 unsafe impl Sync for Khoa {}
 
@@ -42,7 +44,7 @@ impl Pdf {
     pub fn mo(thu_vien: &Path) -> Result<Self> {
         let h = Ham::nap(thu_vien).with_context(|| format!("Không nạp được {}", thu_vien.display()))?;
         unsafe { (h.FPDF_InitLibrary)() };
-        Ok(Self(Arc::new(Khoa(Mutex::new(()), h))))
+        Ok(Self(Arc::new(Khoa(Mutex::new(()), h, Mutex::default()))))
     }
 
     fn giu(&self) -> MutexGuard<'_, ()> {
@@ -51,6 +53,15 @@ impl Pdf {
 
     fn h(&self) -> &Ham {
         &self.0 .1
+    }
+
+    /// Font lấy từ máy, dùng cho các kiểu chữ có `ho` từ 3 trở lên.
+    pub fn dat_font(&self, k: &sua::Kieu, f: cat_font::FontGon) {
+        self.0 .2.lock().unwrap_or_else(|e| e.into_inner()).insert(k.so(), Arc::new(f));
+    }
+
+    pub fn font_ngoai(&self, k: &sua::Kieu) -> Option<Arc<cat_font::FontGon>> {
+        self.0 .2.lock().unwrap_or_else(|e| e.into_inner()).get(&k.so()).cloned()
     }
 
     pub fn mo_tep(&self, tep: &Path) -> Result<TaiLieu> {

@@ -3,6 +3,7 @@
 #![cfg_attr(not(windows), allow(dead_code))]
 
 mod doc_nen;
+mod hinh;
 mod loi;
 mod nen;
 mod sua_quet;
