@@ -4,6 +4,16 @@
 > chỉ cài đặt trên máy bản final". Không còn điểm dừng giữa các giai đoạn.
 > Bản lưu bền: `/mnt/project-files/qcfinereader/` (sao_luu, goi_goc, mau).
 
+## v1.4.0: sửa chữ bản quét, TIFF nhiều trang, tự xoay, mật khẩu, sửa file hỏng (27/12/2026)
+
+Cường viết: "làm cả 3, tự test lỗi trên máy ảo, khi nào hoàn thiện mới cài vào máy tôi", rồi thêm "Mở PDF có mật khẩu, Sửa file PDF hỏng" (ý tưởng từ Stirling PDF, mã tự viết).
+
+- Sửa chữ bản quét (`sua_quet.rs`): so từ cũ với từ mới, chỉ che và viết từ bị đổi; từ phía sau dời bằng cách cắt ảnh quét. Font chọn bằng cách so hình với 3 họ chữ kèm; đậm hay thường so với nét của chữ khác cùng trang vì bản quét làm nét dày lên.
+- Tự xoay (`huong.rs`): chỉ thử chiều khác khi cả trang đọc kém (độ tin dưới 65), chọn theo số từ đọc rõ. 17 trang quét thật xoay 3 chiều: 51/51 đúng, chữ giống hệt trang thẳng; trang thẳng không trang nào bị xoay nhầm.
+- Sửa file hỏng (`cuu.rs`, dùng lopdf): dựng lại cây trang, nhặt trang rời, lấy ảnh quét còn sót làm trang. Khoảng 150 file làm hỏng cố ý: không sập, không treo. Ảnh JPEG hỏng mà vẫn giải nén được thì không phát hiện được.
+- Mật khẩu: RC4 40/128, AES 128/256 (cả R5), file do 4 phần mềm khác nhau tạo. lopdf không nhận phần khóa ghi thẳng ở đuôi file nên phải tách ra trước.
+- Lỗi cũ sửa luôn: dòng vừa sửa có cả chữ thật lẫn chữ ẩn nên chép ra bị lặp.
+
 ## v1.3.1: vẽ trang và tìm chữ ở luồng nền (26/12/2026)
 
 Cường chọn "làm 1,2,3" trong danh sách tối ưu tốc độ; mục 1 và 2 là của app này.

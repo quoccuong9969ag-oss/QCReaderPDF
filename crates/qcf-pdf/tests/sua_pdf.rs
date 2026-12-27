@@ -256,3 +256,19 @@ fn xoa_vung_tren_trang_xoay() {
     let a = m.ve_trang(0, 72.0).unwrap();
     assert!(a.get_pixel(((w[0] + w[2]) / 2.0) as u32, ((w[1] + w[3]) / 2.0) as u32).0[0] < 12);
 }
+
+#[test]
+fn anh_xam_giu_nguyen_diem_va_khong_phinh_gap_ba() {
+    // Nhiễu không nén được, nên cỡ file nói đúng số kênh màu đã ghi
+    let mut n = 1u32;
+    let a = RgbImage::from_fn(303, 400, |_, _| {
+        n = n.wrapping_mul(1664525).wrapping_add(1013904223);
+        Rgb([(n >> 24) as u8; 3])
+    });
+    let mut t = pdf().moi();
+    t.them_trang_anh(&a, 72.0).unwrap();
+    let d = t.thanh_byte().unwrap();
+    assert!(d.len() < 303 * 400 * 3 / 2, "{} byte", d.len());
+    let b = pdf().tu_byte(d).unwrap().ve_trang(0, 72.0).unwrap();
+    assert_eq!(a.as_raw(), b.as_raw());
+}

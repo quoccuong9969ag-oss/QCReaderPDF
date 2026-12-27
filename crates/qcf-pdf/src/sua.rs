@@ -381,20 +381,31 @@ impl TaiLieu {
 
     /// Thêm nhiều dòng chữ trong một lần ghi trang. Trả về độ rộng của dòng cuối.
     pub fn them_nhieu_chu(&mut self, i: usize, ds: &[(f32, f32, &str, Kieu)]) -> Result<f32> {
-        if !ds.iter().all(|d| Self::font_du_chu(d.2)) {
+        let ds: Vec<_> = ds.iter().map(|d| (*d, 1.0)).collect();
+        self.viet(i, &ds, 0.0)
+    }
+
+    /// Thêm chữ khớp với bản quét: kéo ngang `keo` lần, dòng dốc `doc` (y tăng bao nhiêu khi x tăng 1).
+    #[allow(clippy::too_many_arguments)]
+    pub fn them_chu_khop(&mut self, i: usize, x: f32, y: f32, chu: &str, kieu: &Kieu, keo: f32, doc: f32) -> Result<f32> {
+        self.viet(i, &[((x, y, chu, *kieu), keo)], doc)
+    }
+
+    fn viet(&mut self, i: usize, ds: &[((f32, f32, &str, Kieu), f32)], doc: f32) -> Result<f32> {
+        if !ds.iter().all(|d| Self::font_du_chu(d.0 .2)) {
             bail!("Có ký tự mà font đi kèm không hỗ trợ");
         }
         let pdf = self.pdf.clone();
         let _g = pdf.giu();
-        let fo = ds.iter().map(|d| self.font_kem(&d.3)).collect::<Result<Vec<P>>>()?;
+        let fo = ds.iter().map(|d| self.font_kem(&d.0 .3)).collect::<Result<Vec<P>>>()?;
         let t = self.trang(i)?;
         let f = self.h();
         let mut rong = 0.0;
         unsafe {
-            for ((x, y, chu, kieu), fo) in ds.iter().zip(fo) {
+            for (((x, y, chu, kieu), keo), fo) in ds.iter().zip(fo) {
                 let o = (f.FPDFPageObj_CreateTextObj)(self.doc, fo, kieu.co);
                 (f.FPDFText_SetText)(o, rong16(chu).as_ptr());
-                (f.FPDFPageObj_SetMatrix)(o, &t.ma_tran_chu(*x, *y, 1.0));
+                (f.FPDFPageObj_SetMatrix)(o, &t.ma_tran_doc(*x, *y, *keo, doc));
                 self.dat_mau(o, kieu.mau);
                 (f.FPDFPage_InsertObject)(t.p, o);
                 let h = self.hop_dt(&t, o);
@@ -626,9 +637,12 @@ impl TaiLieu {
         let mut t = self.trang(i)?;
         let f = self.h();
         let (w, h) = anh.dimensions();
-        let mut d: Vec<u8> = anh.pixels().flat_map(|p| [p[2], p[1], p[0], 255]).collect();
+        // Ảnh xám ghi một kênh, nhẹ bằng một phần ba (1: xám, 3: màu trong cách đánh số của PDFium)
+        let xam = anh.pixels().all(|p| p[0] == p[1] && p[1] == p[2]);
+        let mut d: Vec<u8> = if xam { anh.pixels().map(|p| p[0]).collect() } else { anh.pixels().flat_map(|p| [p[2], p[1], p[0], 255]).collect() };
+        let (loai, kenh) = if xam { (1, 1) } else { (3, 4) };
         unsafe {
-            let b = (f.FPDFBitmap_CreateEx)(w as c_int, h as c_int, 3, d.as_mut_ptr() as P, w as c_int * 4);
+            let b = (f.FPDFBitmap_CreateEx)(w as c_int, h as c_int, loai, d.as_mut_ptr() as P, w as c_int * kenh);
             let o = (f.FPDFPageObj_NewImageObj)(self.doc);
             let ok = (f.FPDFImageObj_SetBitmap)(&mut t.p, 1, o, b);
             (f.FPDFBitmap_Destroy)(b);
@@ -693,14 +707,34 @@ impl TaiLieu {
         let t = self.trang(i)?;
         let f = self.h();
         unsafe {
+            let mut co_chu = false;
             for k in (0..(f.FPDFPage_CountObjects)(t.p)).rev() {
                 let o = (f.FPDFPage_GetObject)(t.p, k);
-                if (f.FPDFPageObj_GetType)(o) == 1 && (f.FPDFTextObj_GetTextRenderMode)(o) == 3 {
+                if (f.FPDFPageObj_GetType)(o) != 1 {
+                    continue;
+                }
+                if (f.FPDFTextObj_GetTextRenderMode)(o) == 3 {
                     (f.FPDFPage_RemoveObject)(t.p, o);
                     (f.FPDFPageObj_Destroy)(o);
+                } else {
+                    co_chu = true;
                 }
             }
-            for (n, w) in tu.iter().enumerate() {
+            // Từ đã có chữ thật ngay tại đó (dòng vừa sửa) thì không ghi thêm chữ ẩn, kẻo chép ra bị lặp
+            let that = if co_chu { self.ky_tu_trang(&t) } else { vec![] };
+            let lap = |w: &TuPdf| {
+                let trong = that.iter().filter(|k| !k.c.is_whitespace() && {
+                    let (x, y) = ((k.hop[0] + k.hop[2]) / 2.0, (k.hop[1] + k.hop[3]) / 2.0);
+                    x > w.hop[0] && x < w.hop[2] && y > w.hop[1] - 1.0 && y < w.hop[3] + 1.0
+                });
+                trong.map(|k| k.c).eq(w.c.chars())
+            };
+            let mut giu: Vec<&TuPdf> = tu.iter().filter(|w| !lap(w)).collect();
+            // Dữ liệu kèm bám vào từ cuối nên phải còn ít nhất một từ
+            if giu.is_empty() && !kem.is_empty() {
+                giu.extend(tu.last());
+            }
+            for (n, w) in giu.iter().enumerate() {
                 let cao = (w.hop[3] - w.hop[1]).max(2.0);
                 let o = (f.FPDFPageObj_CreateTextObj)(self.doc, fo, cao * 0.9);
                 (f.FPDFText_SetText)(o, rong16(&w.c).as_ptr());
@@ -709,7 +743,7 @@ impl TaiLieu {
                 let sx = ((w.hop[2] - w.hop[0]) / (r - l).max(0.1)).clamp(0.05, 20.0);
                 (f.FPDFPageObj_SetMatrix)(o, &t.ma_tran_chu(w.hop[0], w.hop[3] - cao * 0.2, sx));
                 (f.FPDFTextObj_SetTextRenderMode)(o, 3);
-                if n + 1 == tu.len() && !kem.is_empty() {
+                if n + 1 == giu.len() && !kem.is_empty() {
                     let m = (f.FPDFPageObj_AddMark)(o, c"QCFineReader".as_ptr());
                     for (n, d) in kem.chunks(KHUC_KEM).enumerate() {
                         (f.FPDFPageObjMark_SetBlobParam)(self.doc, o, m, khoa_kem(n).as_ptr(), d.as_ptr(), d.len() as c_ulong);

@@ -12,9 +12,13 @@ path = "src/main.rs"
 [dependencies]
 anyhow.workspace = true
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "tiff", "bmp"] }
+qcf-image = { path = "../qcf-image" }
 qcf-export = { path = "../qcf-export" }
 qcf-ocr = { path = "../qcf-ocr" }
 qcf-pdf = { path = "../qcf-pdf" }
+
+[dev-dependencies]
+lopdf = { version = "0.48.0", default-features = false }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = [

@@ -46,6 +46,14 @@ enum Viec {
     Tim { thu_muc: PathBuf, chu: String },
     /// So sánh hai file, ghi bản đối chiếu ra PDF
     SoSanh { a: PathBuf, b: PathBuf, ra: PathBuf },
+    /// Mở file PDF hỏng hoặc có mật khẩu, kiểm từng trang và ghi ra file mới
+    Cuu {
+        tep: PathBuf,
+        #[arg(long)]
+        ra: Option<PathBuf>,
+        #[arg(long)]
+        mat_khau: Option<String>,
+    },
     /// Đọc file PDF, PNG hoặc JPG; ghi kết quả JSON và TXT
     Ocr {
         tep: Vec<PathBuf>,
@@ -120,6 +128,14 @@ fn main() -> Result<()> {
             println!("{} chỗ khác, {} cặp trang so theo hình, {:.1} giây", k.muc.len(), k.theo_hinh, bd.elapsed().as_secs_f32());
             k.ban_doi_chieu.luu(&ra, &[&a, &b])
         }
+        Viec::Cuu { tep, ra, mat_khau } => {
+            let (t, b) = qcf_pdf::Pdf::mo(&qcf_ocr::CongCu::tim().pdfium)?.mo_va_kiem(fs::read(&tep)?, mat_khau.as_deref())?;
+            match b {
+                Some(b) => println!("Hỏng: còn {} trang, mất ít nhất {}, thiếu nội dung ở trang {:?}, đoán thứ tự: {}, dựng từ ảnh: {}", b.so_trang, b.mat, b.thieu.iter().map(|i| i + 1).collect::<Vec<_>>(), b.doan_thu_tu, b.tu_anh),
+                None => println!("Không thấy chỗ hỏng: {} trang", t.so_trang()),
+            }
+            ra.map_or(Ok(()), |r| t.luu(&r, &[&tep]))
+        }
         Viec::Ocr { tep, ra, dpi, luong, anh } => ocr(tep, ra, dpi, luong, anh),
     }
 }
@@ -174,7 +190,7 @@ fn ocr(tep: Vec<PathBuf>, ra: PathBuf, dpi: Option<f32>, luong: usize, co_anh: b
     for t in &tep {
         let ten = t.file_stem().context("Tên file trống")?.to_string_lossy().to_string();
         let la_pdf = t.extension().is_some_and(|e| e.eq_ignore_ascii_case("pdf"));
-        let mut tl = None;
+        let (mut tl, mut im_tep) = (None, vec![]);
         let so = if la_pdf {
             if pdf.is_none() {
                 pdf = Some(qcf_pdf::Pdf::mo(&cc.pdfium)?);
@@ -182,22 +198,37 @@ fn ocr(tep: Vec<PathBuf>, ra: PathBuf, dpi: Option<f32>, luong: usize, co_anh: b
             tl = Some(pdf.as_ref().unwrap().mo_tep(t)?);
             tl.as_ref().unwrap().so_trang()
         } else {
-            1
+            for i in qcf_image::tep::cac_trang(fs::read(t)?, &mut |a| {
+                im_tep.push(a);
+                Ok(())
+            })? {
+                println!("{ten}: không đọc được trang {}", i + 1);
+            }
+            im_tep.len()
         };
         for i in 0..so {
             let bd = std::time::Instant::now();
             let (im, d) = if la_pdf {
                 (tl.as_ref().unwrap().ve_trang(i, 300.0)?, 300.0)
             } else {
-                let im = image::open(t)?.to_rgb8();
+                let im = std::mem::take(&mut im_tep[i]);
                 let d = dpi.unwrap_or_else(|| (im.width().min(im.height()) as f32 / 8.27 / 10.0).round() * 10.0);
                 (im, d)
             };
             let k = may.doc_trang(&im, d)?;
-            let ten = if la_pdf { format!("{ten}_{}", i + 1) } else { ten.clone() };
+            if k.xoay != 0 {
+                println!("  đã xoay {}° theo chiều kim đồng hồ", k.xoay * 90);
+            }
+            let ten = if la_pdf || so > 1 { format!("{ten}_{}", i + 1) } else { ten.clone() };
             fs::write(ra.join(format!("{ten}.json")), serde_json::to_string(&k)?)?;
             fs::write(ra.join(format!("{ten}.txt")), qcf_export::thanh_txt(&[qcf_export::bo_cuc(&k)]))?;
             if co_anh {
+                let im = match k.xoay {
+                    1 => image::imageops::rotate90(&im),
+                    2 => image::imageops::rotate180(&im),
+                    3 => image::imageops::rotate270(&im),
+                    _ => im,
+                };
                 ve_ket_qua(im, &k).save(ra.join(format!("{ten}_xem.png")))?;
             }
             println!("{ten}: {} từ, {} đánh dấu, {} cảnh báo, {:.1} giây", k.tu.len(), k.tu.iter().filter(|t| t.nghi).count(), k.canh_bao.len(), bd.elapsed().as_secs_f32());

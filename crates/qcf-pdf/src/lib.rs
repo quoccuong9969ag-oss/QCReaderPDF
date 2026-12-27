@@ -4,11 +4,13 @@
 //! đã tính cả góc xoay của trang.
 use anyhow::{anyhow, bail, Context, Result};
 use image::RgbImage;
-use std::{collections::HashMap, os::raw::{c_int, c_ulong, c_void}, path::Path, ptr::null_mut, sync::{Arc, Mutex, MutexGuard}};
+use std::{collections::HashMap, ffi::CString, os::raw::{c_int, c_ulong, c_void}, path::{Path, PathBuf}, ptr::null_mut, sync::{Arc, Mutex, MutexGuard}};
 
+mod cuu;
 mod ffi;
 pub mod sua;
 mod tia;
+pub use cuu::BaoCao;
 use ffi::{GhiTep, Ham, MaTran, P};
 
 pub type Hop = [f32; 4];
@@ -17,6 +19,20 @@ pub type Hop = [f32; 4];
 struct Khoa(Mutex<()>, Ham);
 unsafe impl Send for Khoa {}
 unsafe impl Sync for Khoa {}
+
+/// File PDF đòi mật khẩu để mở.
+#[derive(Debug, Clone)]
+pub struct CanMatKhau {
+    pub tep: PathBuf,
+    /// Đã đưa mật khẩu nhưng không đúng.
+    pub sai: bool,
+}
+impl std::fmt::Display for CanMatKhau {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str(if self.sai { "Mật khẩu không đúng" } else { "File PDF có đặt mật khẩu" })
+    }
+}
+impl std::error::Error for CanMatKhau {}
 
 #[derive(Clone)]
 pub struct Pdf(Arc<Khoa>);
@@ -44,12 +60,20 @@ impl Pdf {
     }
 
     pub fn tu_byte(&self, d: Vec<u8>) -> Result<TaiLieu> {
+        self.tu_byte_mk(d, None)
+    }
+
+    pub(crate) fn tu_byte_mk(&self, d: Vec<u8>, mk: Option<&str>) -> Result<TaiLieu> {
+        let mk = mk.map(CString::new).transpose().context("Mật khẩu có ký tự không dùng được")?;
         let _g = self.giu();
         let d = Arc::new(d);
-        let doc = unsafe { (self.h().FPDF_LoadMemDocument64)(d.as_ptr() as *const c_void, d.len(), std::ptr::null()) };
+        let doc = unsafe { (self.h().FPDF_LoadMemDocument64)(d.as_ptr() as *const c_void, d.len(), mk.as_ref().map_or(std::ptr::null(), |m| m.as_ptr())) };
         if doc.is_null() {
-            bail!(match unsafe { (self.h().FPDF_GetLastError)() } {
-                4 => "File PDF có đặt mật khẩu; app không hỗ trợ",
+            let ma = unsafe { (self.h().FPDF_GetLastError)() };
+            if ma == 4 {
+                return Err(CanMatKhau { tep: PathBuf::new(), sai: mk.is_some() }.into());
+            }
+            bail!(match ma {
                 3 => "File hỏng hoặc không phải PDF",
                 _ => "PDFium không mở được file",
             });
@@ -174,7 +198,12 @@ impl Trang<'_> {
     }
     /// Ma trận đặt chữ nằm ngang trên màn hình, chân chữ trái ở (x, y), kéo ngang `sx` lần.
     pub fn ma_tran_chu(&self, x: f32, y: f32, sx: f32) -> MaTran {
-        let (o, ph, tr) = (self.vao(x, y), self.vao(x + 10.0, y), self.vao(x, y - 10.0));
+        self.ma_tran_doc(x, y, sx, 0.0)
+    }
+    /// Như `ma_tran_chu` nhưng cả dòng xoay theo độ dốc `doc`.
+    pub fn ma_tran_doc(&self, x: f32, y: f32, sx: f32, doc: f32) -> MaTran {
+        let d = 10.0 / (1.0 + doc * doc).sqrt();
+        let (o, ph, tr) = (self.vao(x, y), self.vao(x + d, y + doc * d), self.vao(x + doc * d, y - d));
         MaTran { a: (ph.0 - o.0) / 10.0 * sx, b: (ph.1 - o.1) / 10.0 * sx, c: (tr.0 - o.0) / 10.0, d: (tr.1 - o.1) / 10.0, e: o.0, f: o.1 }
     }
 }
@@ -220,6 +249,13 @@ impl TaiLieu {
             bail!("Không mở được trang {}", i + 1);
         }
         Ok((c[0], c[1]))
+    }
+
+    /// Trang không có gì trên đó.
+    pub(crate) fn trong(&self, i: usize) -> Result<bool> {
+        let _g = self.pdf.giu();
+        let t = self.trang(i)?;
+        Ok(unsafe { (self.h().FPDFPage_CountObjects)(t.p) } == 0)
     }
 
     /// Số phần tư vòng trang đang được xoay.
@@ -271,12 +307,17 @@ impl TaiLieu {
     pub fn ky_tu(&self, i: usize) -> Result<Vec<KyTu>> {
         let _g = self.pdf.giu();
         let t = self.trang(i)?;
+        Ok(unsafe { self.ky_tu_trang(&t) })
+    }
+
+    /// Như `ky_tu` nhưng dùng trang đang mở, kể cả các đối tượng vừa thêm bớt.
+    unsafe fn ky_tu_trang(&self, t: &Trang) -> Vec<KyTu> {
         let f = self.h();
         let mut ra = vec![];
         unsafe {
             let tp = (f.FPDFText_LoadPage)(t.p);
             if tp.is_null() {
-                return Ok(ra);
+                return ra;
             }
             let n = (f.FPDFText_CountChars)(tp);
             let mut truoc = 0u32;
@@ -299,7 +340,7 @@ impl TaiLieu {
             }
             (f.FPDFText_ClosePage)(tp);
         }
-        Ok(ra)
+        ra
     }
 
     /// Các dòng, mỗi dòng gồm các từ.
@@ -418,10 +459,19 @@ impl TaiLieu {
 
     /// Ghi ra PDF. Luôn ghi lại toàn bộ, không nối thêm vào bản cũ.
     pub fn thanh_byte(&self) -> Result<Vec<u8>> {
+        self.ghi(2)
+    }
+
+    /// Ghi ra PDF không còn khóa mật khẩu.
+    pub(crate) fn byte_bo_khoa(&self) -> Result<Vec<u8>> {
+        self.ghi(3)
+    }
+
+    fn ghi(&self, cach: c_ulong) -> Result<Vec<u8>> {
         let _g = self.pdf.giu();
         let mut ra: Vec<u8> = vec![];
         let mut g = GhiTep { version: 1, ghi: ghi_khoi, ra: &mut ra };
-        if unsafe { (self.h().FPDF_SaveAsCopy)(self.doc, &mut g, 2) } == 0 {
+        if unsafe { (self.h().FPDF_SaveAsCopy)(self.doc, &mut g, cach) } == 0 {
             bail!("PDFium không ghi được file");
         }
         Ok(ra)
