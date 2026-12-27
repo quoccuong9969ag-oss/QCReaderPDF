@@ -1757,8 +1757,15 @@ fn menu(id: usize) {
         } else {
             GetCursorPos(&mut p);
         }
-        let c = a.chinh;
+        let (c, ct, xem) = (a.chinh, a.chu_thich, a.xem);
+        // Chú thích của nút không được hiện đè lên menu
+        SendMessageW(ct, TTM_ACTIVATE, 0, 0);
         TrackPopupMenu(m, TPM_LEFTALIGN | TPM_TOPALIGN, p.x, p.y, 0, c, null());
+        SendMessageW(ct, TTM_ACTIVATE, 1, 0);
+        // Khép menu thì phím mũi tên, PageDown lại cuộn trang
+        if crate::nut::la_nut(GetFocus()) {
+            SetFocus(xem);
+        }
         DestroyMenu(m);
         for h in anh {
             DeleteObject(h);
@@ -1950,7 +1957,7 @@ unsafe extern "system" fn tt_chinh(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
         }
         WM_GETMINMAXINFO => {
             let i = &mut *(lp as *mut MINMAXINFO);
-            i.ptMinTrackSize = POINT { x: a.px(660), y: a.px(440) };
+            i.ptMinTrackSize = POINT { x: a.px(720), y: a.px(440) };
         }
         WM_DPICHANGED => {
             a.dpi = (wp & 0xFFFF) as i32;

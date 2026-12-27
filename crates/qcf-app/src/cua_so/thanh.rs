@@ -133,6 +133,9 @@ fn lay_font(ten: &str, dam: bool, nghieng: bool) -> anyhow::Result<cat_font::Fon
     }
 }
 
+/// Mã thông báo riêng: danh sách đã khép, lấy mục đang chọn.
+const CHON_XONG: u32 = 0x7F01;
+
 impl App {
     pub(super) fn loai_thanh(&self) -> Thanh {
         match self.l.che_do {
@@ -205,7 +208,7 @@ impl App {
         };
         let (chu, ve) = (loai == Thanh::Chu, loai == Thanh::Ve);
         // Cửa sổ hẹp thì ô font ngắn lại
-        dat(k.font.0, chu, p(200).min((rong / 4).max(p(110))), p(320), p(6));
+        dat(k.font.0, chu, p(200).min((rong - p(525)).max(p(100))), p(320), p(6));
         dat(k.co.0, chu, p(62), p(320), p(8));
         dat(k.dam.0, chu, p(30), p(30), p(2));
         dat(k.nghieng.0, chu, p(30), p(30), p(12));
@@ -271,6 +274,10 @@ impl App {
                 SendMessageW(self.k.day.0, CB_SETCURSEL, n, 0);
             }
             if loai != Thanh::Chu {
+                // Màu có thể còn đang tắt từ lúc sửa chữ mà chưa bấm vào dòng nào
+                for h in self.k.mau.iter().chain([&self.k.khac.0]) {
+                    EnableWindow(*h, 1);
+                }
                 return;
             }
             let k = self.kieu_dang();
@@ -281,6 +288,8 @@ impl App {
             let Some(k) = k else {
                 dat_chu(self.k.co.0, "");
                 SendMessageW(self.k.font.0, CB_SETCURSEL, 0, 0);
+                crate::nut::bat(self.k.dam.0, false);
+                crate::nut::bat(self.k.nghieng.0, false);
                 return;
             };
             crate::nut::bat(self.k.dam.0, k.dam);
@@ -460,9 +469,15 @@ impl App {
 
     /// Xử lý cú bấm trên thanh. Trả về false nếu lệnh không thuộc thanh.
     pub(super) fn lenh_thanh(&mut self, id: usize, ma: u32) -> bool {
+        // Danh sách còn đang thả thì mũi tên lên xuống mới chỉ là dò. Đợi danh sách khép lại mới nhận
+        if matches!(id, F_FONT | F_CO | F_DAY) && matches!(ma, CBN_SELCHANGE | CBN_CLOSEUP) {
+            unsafe { PostMessageW(self.chinh, WM_COMMAND, id | (CHON_XONG as usize) << 16, 0) };
+            return true;
+        }
+        let tha = |h: HWND| unsafe { SendMessageW(h, CB_GETDROPPEDSTATE, 0, 0) } != 0;
         match id {
             F_FONT => {
-                if ma == CBN_SELCHANGE {
+                if ma == CHON_XONG && !tha(self.k.font.0) {
                     let vt = unsafe { SendMessageW(self.k.font.0, CB_GETCURSEL, 0, 0) };
                     let le = self.k.goc.is_some() as isize;
                     if vt < le {
@@ -475,7 +490,7 @@ impl App {
                 }
             }
             F_CO => {
-                if ma == CBN_SELCHANGE {
+                if ma == CHON_XONG && !tha(self.k.co.0) {
                     let vt = unsafe { SendMessageW(self.k.co.0, CB_GETCURSEL, 0, 0) };
                     if let Some(c) = CO.get(vt as usize).and_then(|c| doc_co(c)) {
                         self.dat_kieu(|d| d.co = Some(c));
@@ -485,7 +500,7 @@ impl App {
                 }
             }
             F_DAY => {
-                if ma == CBN_SELCHANGE {
+                if ma == CHON_XONG && !tha(self.k.day.0) {
                     let vt = unsafe { SendMessageW(self.k.day.0, CB_GETCURSEL, 0, 0) };
                     self.l.day_ve = DAY.get(vt as usize).copied().unwrap_or(2.0);
                     self.ve_cho_sua();
