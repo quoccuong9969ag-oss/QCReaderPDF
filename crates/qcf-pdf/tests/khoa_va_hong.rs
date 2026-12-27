@@ -85,6 +85,34 @@ fn mo_pdf_co_mat_khau() {
     }
 }
 
+/// Nhiều phần mềm ghi thẳng phần khóa vào đuôi file thay vì để thành đối tượng riêng.
+fn khoa_nam_trong_duoi(d: &[u8]) -> Vec<u8> {
+    let so = d[cho_cuoi(d, b"/Encrypt ") + 9..].iter().take_while(|c| c.is_ascii_digit()).count();
+    let k = cho_cuoi(d, b"/Encrypt ") + 9;
+    let id = std::str::from_utf8(&d[k..k + so]).unwrap();
+    let dau = cho(d, format!("\n{id} 0 obj").as_bytes());
+    let mo = dau + cho(&d[dau..], b"<<");
+    let dong = mo + cho(&d[mo..], b"endobj");
+    let mut v = d[..k].to_vec();
+    v.extend_from_slice(d[mo..dong].trim_ascii_end());
+    v.extend_from_slice(&d[k + so + 4..]);
+    v
+}
+
+#[test]
+fn file_khoa_ghi_thang_o_duoi_khong_bi_coi_la_hong() {
+    for kieu in [1, 2, 4, 5] {
+        let d = khoa_nam_trong_duoi(&khoa(kieu, "mat khau 9"));
+        let (t, b) = pdf().mo_va_kiem(d.clone(), Some("mat khau 9")).unwrap();
+        assert_eq!((chu(&t), b.is_none()), (mong(&[0, 1]), true), "kiểu {kieu}");
+        // Hỏng thật thì vẫn cứu được
+        let mut h = d;
+        let k = cho_cuoi(&h, b"startxref");
+        h.truncate(k);
+        assert_eq!(chu(&pdf().mo_byte(h, Some("mat khau 9")).unwrap().0), mong(&[0, 1]), "kiểu {kieu}");
+    }
+}
+
 #[test]
 fn file_chi_han_che_quyen_mo_thang() {
     let (t, hong) = pdf().mo_byte(khoa(4, ""), None).unwrap();

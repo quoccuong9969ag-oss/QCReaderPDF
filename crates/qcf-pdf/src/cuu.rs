@@ -108,7 +108,59 @@ fn dang_ngo(d: &[u8]) -> bool {
     !dung(vt) && !dung(vt.saturating_add(dau))
 }
 
+/// lopdf chỉ mở khóa khi phần khóa là đối tượng riêng. Nhiều phần mềm ghi thẳng nó vào đuôi file: tách ra.
+fn tach_khoa(d: &[u8]) -> Option<Vec<u8>> {
+    const TEN: &[u8] = b"/Encrypt";
+    let (mut v, mut khoa, mut i) = (vec![], None, 0);
+    while let Some(k) = tim(&d[i..], TEN).map(|k| i + k + TEN.len()) {
+        v.extend_from_slice(&d[i..k]);
+        i = k;
+        let mo = k + d[k..].len() - d[k..].trim_ascii_start().len();
+        if d[mo..].starts_with(b"<<") {
+            let dai = het_tu_dien(&d[mo..])?;
+            khoa = Some(&d[mo..mo + dai]);
+            v.extend_from_slice(b" 999997 0 R");
+            i = mo + dai;
+        }
+    }
+    v.extend_from_slice(&d[i..]);
+    v.extend_from_slice(b"\n999997 0 obj\n");
+    v.extend_from_slice(khoa?);
+    v.extend_from_slice(b"\nendobj\n");
+    Some(v)
+}
+
+/// Độ dài từ điển `<<...>>` ở đầu `d`, bỏ qua dấu ngoặc nằm trong chuỗi.
+fn het_tu_dien(d: &[u8]) -> Option<usize> {
+    let (mut sau, mut chuoi, mut i) = (0, 0, 0);
+    while i < d.len().min(8192) {
+        match d[i] {
+            b'\\' if chuoi > 0 => i += 1,
+            b'(' => chuoi += 1,
+            b')' if chuoi > 0 => chuoi -= 1,
+            b'<' if chuoi == 0 && d.get(i + 1) == Some(&b'<') => {
+                sau += 1;
+                i += 1;
+            }
+            b'>' if chuoi == 0 && d.get(i + 1) == Some(&b'>') && sau > 0 => {
+                sau -= 1;
+                i += 1;
+                if sau == 0 {
+                    return Some(i + 1);
+                }
+            }
+            // Chuỗi hệ 16: nhảy qua để dấu > đóng chuỗi không dính với >> phía sau
+            b'<' if chuoi == 0 => i += d[i..].iter().position(|c| *c == b'>')?,
+            _ => {}
+        }
+        i += 1;
+    }
+    None
+}
+
 fn nap(d: &[u8], mk: Option<&str>) -> Result<Document> {
+    let tach = tach_khoa(d);
+    let d = tach.as_deref().unwrap_or(d);
     let doc = |d: &[u8]| Document::load_mem_with_options(d, LoadOptions { password: mk.map(Into::into), force_reconstruct: true, ..Default::default() });
     let khoa = || CanMatKhau { tep: Default::default(), sai: mk.is_some() };
     match doc(d) {

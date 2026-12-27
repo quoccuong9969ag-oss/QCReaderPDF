@@ -604,4 +604,29 @@ mod kiem {
             assert!((r.co - 12.0).abs() < 0.5, "{}", r.co);
         }
     }
+
+    #[test]
+    fn file_luu_khong_lap_chu_vua_sua() {
+        let mut l = quet("lap", &[(72.0, 100.0, "Số lô cũ", kieu(1, false, 13.0)), (72.0, 140.0, "Đạt yêu cầu", kieu(1, false, 13.0))], &[]);
+        sua(&mut l, "Số lô cũ", "Số lô mới").unwrap();
+        let p = std::env::temp_dir().join(format!("qcf_quet_{}_lap/luu.pdf", std::process::id()));
+        l.luu(&p).unwrap();
+        let chu_pdf = |p: &std::path::Path| {
+            let mut v: Vec<String> = pdf().mo_tep(p).unwrap().dong_tu(0).unwrap().into_iter().flatten().map(|w| w.c).collect();
+            v.sort();
+            v.join(" ")
+        };
+        let mong = "Số cầu lô mới yêu Đạt";
+        assert_eq!(chu_pdf(&p), mong);
+        // Mở lại, lưu tiếp: vẫn đủ chữ, mỗi từ một lần
+        l.mo(&p).unwrap();
+        assert_eq!((l.trang[0].ocr, chu(&l).as_str()), (true, "Số lô mới Đạt yêu cầu"));
+        l.luu(&p.with_file_name("luu2.pdf")).unwrap();
+        assert_eq!(chu_pdf(&p.with_file_name("luu2.pdf")), mong);
+        // Sửa dòng cuối
+        l.che_do = CheDo::SuaDong;
+        sua(&mut l, "Đạt yêu cầu", "Đạt tiêu chuẩn").unwrap();
+        l.luu(&p.with_file_name("luu3.pdf")).unwrap();
+        assert_eq!(chu_pdf(&p.with_file_name("luu3.pdf")), "Số chuẩn lô mới tiêu Đạt");
+    }
 }

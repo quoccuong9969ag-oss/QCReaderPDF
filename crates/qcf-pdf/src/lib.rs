@@ -271,12 +271,17 @@ impl TaiLieu {
     pub fn ky_tu(&self, i: usize) -> Result<Vec<KyTu>> {
         let _g = self.pdf.giu();
         let t = self.trang(i)?;
+        Ok(unsafe { self.ky_tu_trang(&t) })
+    }
+
+    /// Như `ky_tu` nhưng dùng trang đang mở, kể cả các đối tượng vừa thêm bớt.
+    unsafe fn ky_tu_trang(&self, t: &Trang) -> Vec<KyTu> {
         let f = self.h();
         let mut ra = vec![];
         unsafe {
             let tp = (f.FPDFText_LoadPage)(t.p);
             if tp.is_null() {
-                return Ok(ra);
+                return ra;
             }
             let n = (f.FPDFText_CountChars)(tp);
             let mut truoc = 0u32;
@@ -299,7 +304,7 @@ impl TaiLieu {
             }
             (f.FPDFText_ClosePage)(tp);
         }
-        Ok(ra)
+        ra
     }
 
     /// Các dòng, mỗi dòng gồm các từ.

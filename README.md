@@ -30,6 +30,9 @@ v1.1.0 trên máy i3-7020U, 8 GB, Windows 10: 18 đến 23 giây mỗi trang, RA
 - "Xóa hẳn một vùng" biến cả trang thành ảnh và bỏ chữ ký số, mục lục, file đính kèm khỏi file mới.
 - So sánh hai file chỉ tương đối: với bản quét, có thể sót chỗ bị xóa hoặc đổi nhỏ.
 - Tìm trong nhiều file không thấy chữ ở trang quét chưa OCR.
+- PDF có mật khẩu: file lưu ra không còn mật khẩu.
+- Sửa PDF hỏng: phần đã mất không lấy lại được. Ảnh quét hỏng mà vẫn giải nén được thì app không báo.
+- Tự xoay trang chỉ nhận góc 90, 180, 270 độ. Trang quá ít chữ hoặc quá mờ thì giữ nguyên chiều.
 - Trọng số VietOCR không có giấy phép riêng, cần làm rõ trước khi chia sẻ công khai.
 
 ## Build

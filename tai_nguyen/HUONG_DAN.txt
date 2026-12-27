@@ -16,9 +16,21 @@ Không tách riêng file .exe ra khỏi thư mục: app cần các file nằm c�
 4. Bấm Lưu (Ctrl+S). App luôn lưu ra file mới, không ghi đè file gốc.
    File đã lưu tìm và chép được chữ.
 
+Trang quét ngược hoặc nằm ngang được xoay lại khi OCR, app báo số trang đã xoay ở thanh trạng thái.
+Ảnh TIFF nhiều trang được mở đủ mọi trang.
+
+FILE CÓ MẬT KHẨU
+App hỏi mật khẩu khi mở. File lưu ra từ app KHÔNG còn mật khẩu, cẩn thận khi gửi đi.
+
+FILE PDF HỎNG
+Mở như bình thường, app tự thử sửa. Nếu mở được mà thiếu trang hoặc hiện sai, bấm Công cụ,
+chọn Sửa file PDF hỏng rồi chọn file đó. Bấm Lưu để có file mới, file gốc giữ nguyên.
+App báo phần bị mất, nhưng không phát hiện được mọi chỗ hỏng trong ảnh. Hãy xem lại từng trang.
+
 SỬA PDF
 Bấm Sửa rồi chọn kiểu sửa, sau đó bấm vào chỗ cần sửa trên trang.
-Trên bản quét, app che chữ cũ và viết chữ mới lên trên; ảnh gốc vẫn nằm bên dưới lớp che.
+Trên bản quét, app chỉ che từ bị đổi và viết từ mới lên trên; các từ khác giữ nguyên ảnh quét.
+Ảnh gốc vẫn nằm bên dưới lớp che.
 Vì vậy KHÔNG dùng "Che một vùng" để giấu thông tin mật.
 Muốn giấu thông tin mật, chọn "Xóa hẳn một vùng" rồi kéo chuột quanh chỗ cần xóa, sau đó bấm Lưu:
 - Vùng đó thành màu đen, ảnh và chữ bên dưới bị xóa khỏi file mới. Cả trang đó trở thành ảnh nên file nặng hơn.

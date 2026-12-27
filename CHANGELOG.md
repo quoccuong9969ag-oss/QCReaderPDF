@@ -1,5 +1,15 @@
 # Thay đổi
 
+## 1.4.0 - 2026-12-27
+- Sửa chữ trên bản quét chỉ thay những từ bị đổi. Các từ khác trong dòng giữ nguyên ảnh quét, nên từ OCR đọc sai không còn hiện lên trang. Chữ mới lấy font, cỡ, nét đậm, màu và độ nghiêng gần giống dòng đó.
+- Mở TIFF nhiều trang ra đủ mọi trang (trước đây chỉ lấy trang đầu). Ảnh JPG và TIFF được xoay đúng chiều ghi trong file.
+- OCR tự nhận trang quét ngược hoặc nằm ngang, xoay lại rồi báo đã xoay trang nào.
+- Mở được PDF có mật khẩu. File lưu ra không còn mật khẩu, app có nhắc.
+- Thêm "Sửa file PDF hỏng" trong Công cụ. Khi mở file hỏng bình thường, app cũng tự thử sửa. App báo phần nào mất hoặc có thể thiếu; file gốc giữ nguyên.
+- Sửa: chép chữ từ file đã lưu bị lặp ở những dòng vừa sửa.
+- Vẽ lại sạch khung bên phải khi đổi từ soát chữ sang Tìm trong nhiều file.
+- Kết quả OCR của trang đúng chiều giữ như 1.3.0.
+
 ## 1.3.0 - 2026-12-25
 - Thêm "Xóa hẳn một vùng (thông tin mật)" trong Sửa: xóa cả ảnh lẫn chữ của vùng chọn, không khôi phục được từ file mới. App báo nếu mã số vừa xóa còn ở chỗ khác trong file.
 - Thêm "Tìm trong nhiều file" trong Công cụ: tìm một thư mục và các thư mục con, gõ không dấu cũng ra chữ có dấu. App liệt kê file còn trang quét chưa OCR.

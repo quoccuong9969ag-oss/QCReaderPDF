@@ -594,6 +594,8 @@ impl App {
                 }
                 Khung::An => {}
             }
+            // Vẽ lại cả nền, kẻo ảnh phóng to của khung soát còn sót giữa các nút của khung khác
+            unsafe { InvalidateRect(self.khung, null(), 1) };
         }
     }
 
