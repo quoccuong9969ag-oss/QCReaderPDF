@@ -1,6 +1,6 @@
 # QCReaderPDF
 
-App Windows đọc chữ bản quét tiếng Việt, đánh dấu từ chưa chắc, sửa PDF và hỗ trợ kiểm COA. Chạy hoàn toàn trên máy, không gửi dữ liệu ra mạng.
+App Windows đọc chữ bản quét tiếng Việt, đánh dấu từ chưa chắc, sửa PDF, vẽ, highlight và hỗ trợ kiểm COA. Chạy hoàn toàn trên máy, không gửi dữ liệu ra mạng.
 
 Người viết: Trương Quốc Cường
 
@@ -33,6 +33,7 @@ v1.1.0 trên máy i3-7020U, 8 GB, Windows 10: 18 đến 23 giây mỗi trang, RA
 - PDF có mật khẩu: file lưu ra không còn mật khẩu.
 - Sửa PDF hỏng: phần đã mất không lấy lại được. Ảnh quét hỏng mà vẫn giải nén được thì app không báo.
 - Tự xoay trang chỉ nhận góc 90, 180, 270 độ. Trang quá ít chữ hoặc quá mờ thì giữ nguyên chiều.
+- Nét vẽ và highlight là một phần của trang, không phải ghi chú (annotation) của PDF. App đọc PDF khác không sửa riêng từng nét được.
 - Trọng số VietOCR không có giấy phép riêng, cần làm rõ trước khi chia sẻ công khai.
 
 ## Build
