@@ -56,8 +56,8 @@ fn cat_muc(a: &RgbImage, o: [u32; 4], nen: u8, muc: u8) -> Option<(GrayImage, u3
     (w > 1 && h > 1).then_some((g, r[0], r[1]))
 }
 
-/// Đo màu và chọn font đi kèm giống chữ của các từ `tu` nhất.
-pub fn khop_kieu(pdf: &Pdf, a: &RgbImage, dpi: f32, tu: &[Tu]) -> Result<Khop> {
+/// Đo màu và chọn font đi kèm giống chữ của các từ `tu` nhất. `ca_trang`: mọi từ trên trang.
+pub fn khop_kieu(pdf: &Pdf, a: &RgbImage, dpi: f32, tu: &[Tu], ca_trang: &[Tu]) -> Result<Khop> {
     // Nền và mực lấy từ quanh các từ
     let mut diem: Vec<[u8; 3]> = vec![];
     for w in tu {
@@ -80,81 +80,124 @@ pub fn khop_kieu(pdf: &Pdf, a: &RgbImage, dpi: f32, tu: &[Tu]) -> Result<Khop> {
     let mut mau: Vec<&Tu> = tu.iter().filter(|w| !nhat && w.c.chars().any(char::is_alphanumeric)).collect();
     mau.sort_by_key(|w| (w.nghi, std::cmp::Reverse(w.c.chars().count().min(8))));
     mau.truncate(6);
-    let mau: Vec<(&Tu, GrayImage, f32, f32)> = mau
-        .into_iter()
-        .filter_map(|w| {
-            let (g, x, y) = cat_muc(a, o_anh(a, dpi, [w.hop[0] - 0.3, w.hop[1] - 0.3, w.hop[2] + 0.3, w.hop[3] + 0.3]), nen_x, muc_x)?;
-            Some((w, g, x as f32 * 72.0 / dpi, y as f32 * 72.0 / dpi))
-        })
-        .collect();
-    let mau_chu = |kieu: Kieu, keo: f32, chan: f32, doc: f32| Khop { kieu: Kieu { mau: muc, ..kieu }, keo, chan, doc, nen, nguong: ((nen_x as u32 + muc_x as u32) / 2) as u8 };
+    let lay = |ds: Vec<&Tu>| -> Vec<Mau> { ds.into_iter().filter_map(|w| Mau::moi(a, dpi, w, nen_x, muc_x)).collect() };
+    let mau = lay(mau);
+    let khop = |kieu: Kieu, keo: f32, chan: f32, doc: f32| Khop { kieu: Kieu { mau: muc, ..kieu }, keo, chan, doc, nen, nguong: ((nen_x as u32 + muc_x as u32) / 2) as u8 };
     if mau.is_empty() {
         // Không có gì để đo: lấy theo chiều cao hộp
         let cao = giua(tu.iter().map(|w| w.hop[3] - w.hop[1]).collect());
         let day = giua(tu.iter().map(|w| w.hop[3]).collect());
-        return Ok(mau_chu(Kieu { ho: 1, co: (cao * 0.92).clamp(5.0, 60.0), ..Default::default() }, 1.0, day - cao * 0.1, 0.0));
+        return Ok(khop(Kieu { ho: 1, co: (cao * 0.92).clamp(5.0, 60.0), ..Default::default() }, 1.0, day - cao * 0.1, 0.0));
     }
+    let do_12 = so_font(pdf, dpi, &mau, &[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11])?;
+    let giong = do_12.iter().max_by(|x, y| x.diem.total_cmp(&y.diem)).context("Không đo được kiểu chữ của dòng")?.font;
 
-    // Viết các từ mẫu bằng cả 12 font lên một trang nháp rồi so từng từ với bản quét
+    // Bản quét thường làm nét dày lên, nên đậm hay không phải so với chữ khác trên cùng trang
+    let thuong = giong & !1;
+    let mut nen_trang: Vec<&Tu> = ca_trang.iter().filter(|w| !w.nghi && w.c.chars().count() >= 4 && !tu.iter().any(|t| t.hop == w.hop)).collect();
+    let buoc = (nen_trang.len() / 16).max(1);
+    nen_trang = nen_trang.into_iter().step_by(buoc).take(16).collect();
+    let nen_trang = lay(nen_trang);
+    let goc = if nen_trang.len() >= 8 { so_font(pdf, dpi, &nen_trang, &[thuong])?.first().map_or(NET, |d| d.dam) } else { NET };
+    let dam = do_12.iter().find(|d| d.font == thuong).map_or(0.0, |d| d.dam);
+    let la_dam = dam > goc * 1.17 || (goc > NET * 1.45 && dam > goc * 0.9);
+    let d = do_12.iter().find(|d| d.font == thuong | la_dam as u8).context("Không đo được kiểu chữ của dòng")?;
+
+    // Dòng nghiêng: chân chữ là đường thẳng khớp nhất qua chân từng từ
+    let n = d.chan.len() as f32;
+    let (tx, ty) = (d.chan.iter().map(|p| p.0).sum::<f32>() / n, d.chan.iter().map(|p| p.1).sum::<f32>() / n);
+    let sxx: f32 = d.chan.iter().map(|p| (p.0 - tx).powi(2)).sum();
+    let doc = if d.chan.len() >= 3 && sxx.sqrt() > 80.0 { (d.chan.iter().map(|p| (p.0 - tx) * (p.1 - ty)).sum::<f32>() / sxx).clamp(-0.1, 0.1) } else { 0.0 };
+    let chan = giua(d.chan.iter().map(|p| p.1 - doc * p.0).collect());
+    Ok(khop(kieu_so(d.font, (CO_THU * d.co).clamp(4.0, 90.0)), d.keo, chan, doc))
+}
+
+/// Nét quét thường dày hơn nét font chừng này khi không có gì trên trang để so.
+const NET: f32 = 1.12;
+
+fn kieu_so(s: u8, co: f32) -> Kieu {
+    Kieu { ho: s / 4, dam: s & 1 != 0, nghieng: s & 2 != 0, co, mau: [0; 3] }
+}
+
+/// Một từ cắt từ bản quét: chữ, ảnh độ đậm, góc trên trái tính bằng điểm in.
+struct Mau {
+    c: String,
+    anh: GrayImage,
+    x: f32,
+    y: f32,
+}
+impl Mau {
+    fn moi(a: &RgbImage, dpi: f32, w: &Tu, nen: u8, muc: u8) -> Option<Self> {
+        let (anh, x, y) = cat_muc(a, o_anh(a, dpi, [w.hop[0] - 0.3, w.hop[1] - 0.3, w.hop[2] + 0.3, w.hop[3] + 0.3]), nen, muc)?;
+        Some(Self { c: w.c.clone(), anh, x: x as f32 * 72.0 / dpi, y: y as f32 * 72.0 / dpi })
+    }
+}
+
+/// Kết quả so các từ mẫu với một font.
+struct DoFont {
+    font: u8,
+    /// Càng cao càng giống về hình.
+    diem: f32,
+    /// Nét quét đậm gấp mấy lần nét font.
+    dam: f32,
+    /// Cỡ chữ gấp mấy lần `CO_THU`.
+    co: f32,
+    keo: f32,
+    /// Chân từng từ: (x, y).
+    chan: Vec<(f32, f32)>,
+}
+
+/// Viết các từ mẫu bằng từng font lên một trang nháp rồi so với bản quét.
+fn so_font(pdf: &Pdf, dpi: f32, mau: &[Mau], font: &[u8]) -> Result<Vec<DoFont>> {
     let mut t = pdf.moi();
     let mut dat = vec![];
     let mut rong_trang = 0f32;
-    for s in 0..12u8 {
-        let k = Kieu { ho: s / 4, dam: s & 1 != 0, nghieng: s & 2 != 0, co: CO_THU, mau: [0; 3] };
+    for (hang, &s) in font.iter().enumerate() {
+        let k = kieu_so(s, CO_THU);
         let mut x = 10.0;
-        for (j, (w, ..)) in mau.iter().enumerate() {
-            let r = t.do_rong(&w.c, &k)?;
-            dat.push((s, j, x, CO_THU * 2.0 * (s as f32 + 1.0), r, k));
+        for (j, m) in mau.iter().enumerate() {
+            let r = t.do_rong(&m.c, &k)?;
+            dat.push((s, j, x, CO_THU * 2.0 * (hang as f32 + 1.0), r, k));
             x += r + CO_THU;
         }
         rong_trang = rong_trang.max(x);
     }
-    let cao_trang = CO_THU * 26.0;
-    t.trang_moi(0, rong_trang, cao_trang)?;
-    let viet: Vec<(f32, f32, &str, Kieu)> = dat.iter().map(|&(_, j, x, y, _, k)| (x, y, mau[j].0.c.as_str(), k)).collect();
+    t.trang_moi(0, rong_trang, CO_THU * 2.0 * (font.len() as f32 + 1.0))?;
+    let viet: Vec<(f32, f32, &str, Kieu)> = dat.iter().map(|&(_, j, x, y, _, k)| (x, y, mau[j].c.as_str(), k)).collect();
     t.them_nhieu_chu(0, &viet)?;
     let dpi_thu = dpi.min(200.0);
     let nhap = t.ve_trang(0, dpi_thu)?;
 
-    let mut tot: Option<(f32, Khop)> = None;
-    for s in 0..12u8 {
-        let (mut cao, mut ngang, mut giong, mut chan) = (vec![], vec![], 0.0, vec![]);
-        for &(_, j, x, y, r, _) in dat.iter().filter(|d| d.0 == s) {
+    let mut ra = vec![];
+    for &font in font {
+        let (mut cao, mut ngang, mut dam, mut giong, mut chan) = (vec![], vec![], vec![], 0.0, vec![]);
+        for &(_, j, x, y, r, _) in dat.iter().filter(|d| d.0 == font) {
             let Some((g, _, gy)) = cat_muc(&nhap, o_anh(&nhap, dpi_thu, [x - 6.0, y - CO_THU * 1.3, x + r + 6.0, y + CO_THU * 0.5]), 255, 0) else { continue };
-            let (_, m, mx, my) = &mau[j];
+            let m = &mau[j];
             let k = |n: u32, d: u32| (n as f32 / dpi) / (d as f32 / dpi_thu);
-            let kc = k(m.height(), g.height());
+            let kc = k(m.anh.height(), g.height());
             cao.push(kc);
-            ngang.push(k(m.width(), g.width()));
-            chan.push((*mx, my + (y - gy as f32 * 72.0 / dpi_thu) * kc));
-            let g = imageops::resize(&g, m.width(), m.height(), imageops::FilterType::Triangle);
-            let (nho, lon) = g.pixels().zip(m.pixels()).fold((0u64, 0u64), |(n, l), (a, b)| (n + a[0].min(b[0]) as u64, l + a[0].max(b[0]) as u64));
+            ngang.push(k(m.anh.width(), g.width()));
+            // Lượng mực trên một đơn vị diện tích, không phụ thuộc ảnh nhòe hay sắc
+            let day = |g: &GrayImage| g.pixels().map(|p| p[0] as f32).sum::<f32>() / (g.width() * g.height()) as f32;
+            dam.push(day(&m.anh) / day(&g).max(1.0));
+            chan.push((m.x, m.y + (y - gy as f32 * 72.0 / dpi_thu) * kc));
+            let g = imageops::resize(&g, m.anh.width(), m.anh.height(), imageops::FilterType::Triangle);
+            let (nho, lon) = g.pixels().zip(m.anh.pixels()).fold((0u64, 0u64), |(n, l), (a, b)| (n + a[0].min(b[0]) as u64, l + a[0].max(b[0]) as u64));
             giong += nho as f32 / lon.max(1) as f32;
         }
         if cao.is_empty() {
             continue;
         }
-        let n = cao.len() as f32;
-        // Tỉ lệ ngang trên đứng của từng từ, chọn font có tỉ lệ gần 1
-        let keo = giua(ngang.iter().zip(&cao).map(|(a, b)| a / b).collect());
-        let diem = giong / n - keo.ln().abs() * 0.5;
-        if tot.as_ref().is_none_or(|b| diem > b.0) {
-            let k = dat.iter().find(|d| d.0 == s).unwrap().5;
-            // Chiều cao và bề ngang cùng nói về cỡ chữ; lấy trung bình cho đỡ sai số một điểm ảnh
-            let (c, r) = (giua(cao), giua(ngang));
-            let co = if (r / c).ln().abs() < 0.04 { (c + r) / 2.0 } else { c };
-            tot = Some((diem, mau_chu(Kieu { co: (CO_THU * co).clamp(4.0, 90.0), ..k }, (r / co).clamp(0.7, 1.4), 0.0, 0.0)));
-            let (_, b) = tot.as_mut().unwrap();
-            // Dòng nghiêng: chân chữ là đường thẳng khớp nhất qua chân từng từ
-            let (tx, ty) = (chan.iter().map(|p| p.0).sum::<f32>() / n, chan.iter().map(|p| p.1).sum::<f32>() / n);
-            let sxx: f32 = chan.iter().map(|p| (p.0 - tx).powi(2)).sum();
-            if chan.len() >= 3 && sxx.sqrt() > 80.0 {
-                b.doc = (chan.iter().map(|p| (p.0 - tx) * (p.1 - ty)).sum::<f32>() / sxx).clamp(-0.1, 0.1);
-            }
-            b.chan = giua(chan.iter().map(|p| p.1 - b.doc * p.0).collect());
-        }
+        // Tỉ lệ ngang trên đứng của từng từ: font đúng thì gần 1
+        let ti_le = giua(ngang.iter().zip(&cao).map(|(a, b)| a / b).collect());
+        let diem = giong / cao.len() as f32 - ti_le.ln().abs() * 0.5;
+        // Chiều cao và bề ngang cùng nói về cỡ chữ; lấy trung bình cho đỡ sai số một điểm ảnh
+        let (c, r) = (giua(cao), giua(ngang));
+        let co = if (r / c).ln().abs() < 0.04 { (c + r) / 2.0 } else { c };
+        ra.push(DoFont { font, diem, dam: giua(dam), co, keo: (r / co).clamp(0.7, 1.4), chan });
     }
-    Ok(tot.context("Không đo được kiểu chữ của dòng")?.1)
+    Ok(ra)
 }
 
 /// Các chỗ khác nhau giữa hai dãy từ: (từ cũ a..b, từ mới c..d). Số từ bằng nhau thì tách thành từng cặp.
@@ -208,13 +251,14 @@ impl Loi {
         }
         let n = cu.len();
         let t = self.tl.as_ref().context("Chưa mở file nào")?;
-        let dpi = t.dpi_anh(i)?.map_or(300.0, |d| d.clamp(150.0, 400.0));
+        // Ảnh mờ thì vẽ ở bội số nguyên của độ phân giải gốc, để mảnh ảnh dời đi không bị nhòe thêm
+        let dpi = t.dpi_anh(i)?.map_or(300.0, |d| if d < 150.0 { d * (150.0 / d.max(20.0)).ceil() } else { d.min(400.0) });
         let a = t.ve_trang(i, dpi)?;
         // Cỡ ảnh bị làm tròn theo điểm ảnh nên tỉ lệ thật hơi khác `dpi`
         let diem = self.trang[i].rong / a.width() as f32;
         let dpi = 72.0 / diem;
         let rong_trang = self.trang[i].rong;
-        let kh = khop_kieu(&self.pdf, &a, dpi, &cu)?;
+        let kh = khop_kieu(&self.pdf, &a, dpi, &cu, &k.tu)?;
         let cach = kh.kieu.co * 0.27;
         let mut do_chu = self.pdf.moi();
         let mut rong = |s: &str| do_chu.do_rong(s, &kh.kieu).map(|r| r * kh.keo);
@@ -555,7 +599,7 @@ mod kiem {
         for (ho, dam, nghieng) in [(0, false, false), (0, true, false), (1, false, false), (1, true, false), (1, false, true), (2, false, false)] {
             let k = Kieu { ho, dam, nghieng, co: 12.0, ..Default::default() };
             let l = quet(&format!("kieu{ho}{dam}{nghieng}"), &[(72.0, 100.0, "Kết quả kiểm nghiệm nguyên liệu", k)], &[]);
-            let r = super::khop_kieu(&l.pdf, &anh(&l), D, &cac_tu(&l)).unwrap().kieu;
+            let r = super::khop_kieu(&l.pdf, &anh(&l), D, &cac_tu(&l), &cac_tu(&l)).unwrap().kieu;
             assert_eq!((r.ho, r.dam, r.nghieng), (ho, dam, nghieng));
             assert!((r.co - 12.0).abs() < 0.5, "{}", r.co);
         }

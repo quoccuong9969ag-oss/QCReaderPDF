@@ -233,3 +233,52 @@ fn anh_quet_con_nguyen_sau_khi_cuu() {
     let (t, _) = pdf().mo_byte(d, None).unwrap();
     assert_eq!(t.ve_trang(0, 72.0).unwrap().as_raw(), truoc.as_raw());
 }
+
+/// Bản quét ghi ảnh trước, trang và cây trang sau: tải dở thì chỉ còn ảnh.
+#[test]
+fn mat_het_trang_thi_dung_lai_tu_anh_quet() {
+    let mut t = pdf().moi();
+    let anh = |k: u8| RgbImage::from_fn(700, 990, |x, y| Rgb([((x / 7) as u8).wrapping_mul(k), (y / 9) as u8, 40 * k]));
+    for k in 1..4 {
+        t.them_trang_anh(&anh(k), 84.6).unwrap();
+    }
+    // Ảnh nhỏ như con dấu không phải là một trang
+    t.them_anh(0, &RgbImage::from_pixel(80, 80, Rgb([200, 0, 0])), [10.0, 10.0, 50.0, 50.0]).unwrap();
+    let mut d = Document::load_mem(&t.thanh_byte().unwrap()).unwrap();
+    let bo: Vec<_> = d.objects.iter().filter(|(_, o)| o.as_stream().is_err() || o.as_stream().unwrap().dict.get(b"Subtype").is_err()).map(|(k, _)| *k).collect();
+    bo.iter().for_each(|k| drop(d.objects.remove(k)));
+    let mut v = vec![];
+    d.save_to(&mut v).unwrap();
+    v.truncate(cho_cuoi(&v, b"xref\n0"));
+    let (t, b) = pdf().mo_byte(v, None).unwrap();
+    let b = b.unwrap();
+    assert_eq!((t.so_trang(), b.tu_anh), (3, 3));
+    let (w, h) = t.co_trang(0).unwrap();
+    assert!((w - 595.0).abs() < 8.0 && (h / w - 990.0 / 700.0).abs() < 0.01);
+    for k in 1..4u8 {
+        let a = t.ve_trang(k as usize - 1, 72.0).unwrap();
+        assert!(a.get_pixel(300, 400)[2].abs_diff(40 * k) < 3, "trang {k} đúng ảnh, đúng thứ tự");
+    }
+}
+
+/// PDFium mở "được" một file hỏng nhưng không thấy trang nào: phải là lỗi, không phải tài liệu trống.
+#[test]
+fn khong_con_trang_nao_thi_bao_loi() {
+    let d = b"%PDF-1.7\n1 0 obj\n<</Type/Catalog/Pages 2 0 R>>\nendobj\n2 0 obj\n<</Type/Pages/Kids[]/Count 0>>\nendobj\ntrailer\n<</Root 1 0 R>>\n".to_vec();
+    assert!(pdf().mo_byte(d.clone(), None).is_err());
+    assert!(pdf().mo_va_kiem(d, None).is_err());
+}
+
+#[test]
+fn anh_quet_hong_duoc_chi_ten() {
+    let mut t = pdf().moi();
+    t.them_trang_anh(&RgbImage::from_fn(300, 400, |x, y| Rgb([(x ^ y) as u8, 9, 200])), 72.0).unwrap();
+    // Xóa một vùng nhỏ biến trang thành ảnh JPEG
+    let d = t.xoa_vung(0, [5.0, 5.0, 9.0, 9.0]).unwrap().thanh_byte().unwrap();
+    assert!(pdf().mo_va_kiem(d.clone(), None).unwrap().1.is_none());
+    // Bảng mã Huffman của ảnh bị đè
+    let mut h = d;
+    let a = cho(&h, b"\xFF\xC4") + 5;
+    h[a..a + 16].fill(0xEE);
+    assert_eq!(pdf().mo_va_kiem(h, None).unwrap().1.unwrap().thieu, [0]);
+}

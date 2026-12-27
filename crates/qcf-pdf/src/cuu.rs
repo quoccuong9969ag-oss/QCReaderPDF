@@ -4,7 +4,7 @@
 //! gom mọi đối tượng còn đọc được (lopdf làm phần quét), rồi dựng lại danh sách trang từ những gì còn lại.
 use crate::{CanMatKhau, Pdf, TaiLieu};
 use anyhow::{anyhow, bail, Context, Result};
-use lopdf::{dictionary, Dictionary, Document, LoadOptions, Object, ObjectId};
+use lopdf::{dictionary, Dictionary, Document, LoadOptions, Object, ObjectId, Stream};
 use std::{collections::{HashMap, HashSet}, panic::{catch_unwind, AssertUnwindSafe}};
 
 /// Kết quả cứu một file hỏng.
@@ -17,6 +17,8 @@ pub struct BaoCao {
     pub thieu: Vec<usize>,
     /// Danh sách trang bị mất nên thứ tự trang phải đoán.
     pub doan_thu_tu: bool,
+    /// Số trang dựng lại từ ảnh quét còn sót vì trang gốc đã mất. Các trang này nằm ở cuối.
+    pub tu_anh: usize,
 }
 impl BaoCao {
     fn lanh(&self) -> bool {
@@ -53,6 +55,9 @@ impl Pdf {
                 bao = Some(b).filter(|b| !b.lanh());
             }
         }
+        if doc_duoc == 0 {
+            bail!("File hỏng, không đọc được trang nào");
+        }
         Ok((if mk.is_some() { self.tu_byte(t.byte_bo_khoa()?)? } else { t }, bao))
     }
 
@@ -62,7 +67,11 @@ impl Pdf {
         if b.is_some() {
             return Ok((t, b));
         }
-        let (c, b) = self.cuu(&d, mk)?;
+        let Ok((c, b)) = self.cuu(&d, mk) else {
+            // PDFium còn đọc được mà không gom lại được: chắc chắn có hỏng, không rõ ở đâu
+            let b = BaoCao { so_trang: t.so_trang(), ..Default::default() };
+            return Ok((t, Some(b)));
+        };
         Ok(if b.so_trang > t.so_trang() { (c, Some(b)) } else { (t, Some(b).filter(|b| !b.lanh())) })
     }
 
@@ -206,6 +215,12 @@ fn dung_lai(d: &[u8], mk: Option<&str>) -> Result<(Vec<u8>, BaoCao)> {
         }
     }
     trang.extend(roi.remove(&None).unwrap_or_default());
+    if vo {
+        let anh = anh_sot(&mut doc, &trang);
+        b.tu_anh = anh.len();
+        b.mat = b.mat.saturating_sub(anh.len());
+        trang.extend(anh);
+    }
     if trang.is_empty() {
         bail!("Không cứu được trang nào");
     }
@@ -241,6 +256,50 @@ fn dung_lai(d: &[u8], mk: Option<&str>) -> Result<(Vec<u8>, BaoCao)> {
     Ok((ra, b))
 }
 
+/// Cạnh nhỏ nhất, tính bằng điểm ảnh, của ảnh được coi là ảnh quét cả trang.
+const CANH_QUET: i64 = 600;
+
+/// Ảnh quét không trang nào trong `trang` dùng tới: mỗi ảnh thành một trang mới, bề ngang lấy theo khổ A4.
+fn anh_sot(doc: &mut Document, trang: &[ObjectId]) -> Vec<ObjectId> {
+    fn nhac(o: &Object, ra: &mut Vec<ObjectId>) {
+        match o {
+            Object::Reference(r) => ra.push(*r),
+            Object::Array(a) => a.iter().for_each(|o| nhac(o, ra)),
+            Object::Dictionary(d) => d.iter().filter(|(k, _)| k.as_slice() != b"Parent").for_each(|(_, o)| nhac(o, ra)),
+            Object::Stream(s) => s.dict.iter().for_each(|(_, o)| nhac(o, ra)),
+            _ => {}
+        }
+    }
+    let mut dung: HashSet<ObjectId> = HashSet::new();
+    let mut cho = trang.to_vec();
+    while let Some(id) = cho.pop() {
+        if dung.insert(id) {
+            if let Ok(o) = doc.get_object(id) {
+                nhac(o, &mut cho);
+            }
+        }
+    }
+    let phu: HashSet<ObjectId> = doc.objects.values().filter_map(|o| o.as_stream().ok()).flat_map(|s| [b"SMask".as_slice(), b"Mask"].map(|k| s.dict.get(k).and_then(Object::as_reference).ok())).flatten().collect();
+    let mut anh = vec![];
+    for (id, o) in &doc.objects {
+        let Ok(s) = o.as_stream() else { continue };
+        let so = |k: &[u8]| s.dict.get_deref(k, doc).and_then(Object::as_i64).unwrap_or(0);
+        let (w, h) = (so(b"Width"), so(b"Height"));
+        let la_anh = s.dict.get(b"Subtype").and_then(Object::as_name).is_ok_and(|n| n == b"Image") && !s.dict.get(b"ImageMask").and_then(Object::as_bool).unwrap_or(false);
+        let du = !s.content.is_empty() && !s.dict.get(b"ColorSpace").is_ok_and(|c| c.as_reference().is_ok_and(|r| !doc.has_object(r)));
+        if la_anh && du && w.min(h) >= CANH_QUET && !dung.contains(id) && !phu.contains(id) {
+            anh.push((*id, w as f32, h as f32));
+        }
+    }
+    anh.into_iter()
+        .map(|(id, w, h)| {
+            let k = 595.0 / w.min(h);
+            let nd = doc.add_object(Stream::new(Dictionary::new(), format!("q {} 0 0 {} 0 0 cm /Anh Do Q", w * k, h * k).into_bytes()));
+            doc.add_object(dictionary! { "Type" => "Page", "MediaBox" => vec![0.into(), 0.into(), (w * k).into(), (h * k).into()], "Contents" => nd, "Resources" => dictionary! { "XObject" => dictionary! { "Anh" => id } } })
+        })
+        .collect()
+}
+
 /// Trang nhắc tới nội dung, hình hoặc font mà file không còn.
 fn thieu(doc: &Document, t: &Dictionary) -> bool {
     let mat = |o: &Object| o.as_reference().is_ok_and(|r| !doc.has_object(r));
@@ -257,5 +316,23 @@ fn thieu(doc: &Document, t: &Dictionary) -> bool {
         return true;
     }
     let Ok(tn) = t.get_deref(b"Resources", doc).and_then(Object::as_dict) else { return true };
-    [b"XObject".as_slice(), b"Font"].iter().any(|m| tn.get_deref(m, doc).and_then(Object::as_dict).is_ok_and(|d| d.iter().any(|(_, o)| mat(o))))
+    [b"XObject".as_slice(), b"Font"].iter().any(|m| tn.get_deref(m, doc).and_then(Object::as_dict).is_ok_and(|d| d.iter().any(|(_, o)| mat(o) || anh_hong(doc, o))))
+}
+
+/// Ảnh nén kiểu Flate hoặc JPEG mà không giải nén được. Các kiểu nén ảnh khác không kiểm được ở đây.
+fn anh_hong(doc: &Document, o: &Object) -> bool {
+    let Ok((_, Object::Stream(s))) = doc.dereference(o) else { return false };
+    if !s.dict.get(b"Subtype").and_then(Object::as_name).is_ok_and(|n| n == b"Image") {
+        return false;
+    }
+    let loc = s.dict.get(b"Filter").ok().and_then(|f| match f {
+        Object::Array(a) if a.len() == 1 => a[0].as_name().ok(),
+        f => f.as_name().ok(),
+    });
+    match loc {
+        Some(b"FlateDecode") => s.decompressed_content().is_err(),
+        // Kiểu JPEG hiếm mà bộ giải mã không hỗ trợ thì không phải là hỏng
+        Some(b"DCTDecode") => matches!(image::load_from_memory_with_format(&s.content, image::ImageFormat::Jpeg), Err(image::ImageError::Decoding(_))),
+        _ => false,
+    }
 }

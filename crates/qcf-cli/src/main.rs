@@ -46,6 +46,14 @@ enum Viec {
     Tim { thu_muc: PathBuf, chu: String },
     /// So sánh hai file, ghi bản đối chiếu ra PDF
     SoSanh { a: PathBuf, b: PathBuf, ra: PathBuf },
+    /// Mở file PDF hỏng hoặc có mật khẩu, kiểm từng trang và ghi ra file mới
+    Cuu {
+        tep: PathBuf,
+        #[arg(long)]
+        ra: Option<PathBuf>,
+        #[arg(long)]
+        mat_khau: Option<String>,
+    },
     /// Đọc file PDF, PNG hoặc JPG; ghi kết quả JSON và TXT
     Ocr {
         tep: Vec<PathBuf>,
@@ -119,6 +127,14 @@ fn main() -> Result<()> {
             }
             println!("{} chỗ khác, {} cặp trang so theo hình, {:.1} giây", k.muc.len(), k.theo_hinh, bd.elapsed().as_secs_f32());
             k.ban_doi_chieu.luu(&ra, &[&a, &b])
+        }
+        Viec::Cuu { tep, ra, mat_khau } => {
+            let (t, b) = qcf_pdf::Pdf::mo(&qcf_ocr::CongCu::tim().pdfium)?.mo_va_kiem(fs::read(&tep)?, mat_khau.as_deref())?;
+            match b {
+                Some(b) => println!("Hỏng: còn {} trang, mất ít nhất {}, thiếu nội dung ở trang {:?}, đoán thứ tự: {}, dựng từ ảnh: {}", b.so_trang, b.mat, b.thieu.iter().map(|i| i + 1).collect::<Vec<_>>(), b.doan_thu_tu, b.tu_anh),
+                None => println!("Không thấy chỗ hỏng: {} trang", t.so_trang()),
+            }
+            ra.map_or(Ok(()), |r| t.luu(&r, &[&tep]))
         }
         Viec::Ocr { tep, ra, dpi, luong, anh } => ocr(tep, ra, dpi, luong, anh),
     }

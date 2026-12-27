@@ -29,11 +29,13 @@ pub fn dang_ngo(v: &[Vec<TuT>]) -> bool {
     !v.is_empty() && diem(v).0 < KEM
 }
 
-/// Chọn chiều có chữ đọc được rõ. None nếu không chiều nào hơn hẳn chiều đang có.
+/// Chọn chiều có chữ đọc được rõ. None nếu không chiều nào hơn hẳn mọi chiều khác, kể cả chiều đang có.
 fn chon(d: &[(f32, usize)]) -> Option<usize> {
-    let k = (1..d.len()).max_by(|&a, &b| d[a].0.total_cmp(&d[b].0))?;
-    let hon = |i: usize| i == k || (d[k].0 - d[i].0 > 20.0 && d[k].1 >= 3 * d[i].1.max(1));
-    (d[k].0 >= RO && d[k].1 >= 3 && (0..d.len()).all(hon)).then_some(k)
+    let k = (1..d.len()).max_by(|&a, &b| (d[a].1, d[a].0).partial_cmp(&(d[b].1, d[b].0)).unwrap())?;
+    let (tin, ro) = d[k];
+    let hon = |cach: f32| (0..d.len()).all(|i| i == k || (tin > d[i].0 + cach && ro >= 3 * d[i].1.max(1)));
+    // Nhiều từ rõ thì đủ chắc; trang ít chữ thì phải hơn hẳn cả về độ tin
+    ((ro >= 8 && tin >= 60.0 && hon(8.0)) || (ro >= 3 && tin >= RO && hon(20.0))).then_some(k)
 }
 
 /// Trả về số phần tư vòng phải xoay thêm theo chiều kim đồng hồ, kèm ảnh đã xoay.
@@ -71,6 +73,10 @@ mod kiem {
         assert_eq!(chon(&[(30.0, 0), (76.0, 0), (40.0, 0), (30.0, 0)]), None);
         // Hai chiều cùng đọc được: không đoán
         assert_eq!(chon(&[(64.0, 6), (80.0, 7), (30.0, 0), (20.0, 0)]), None);
+        // Bản quét có nhiều dòng quá nhỏ: điểm chung thấp nhưng số từ rõ vẫn nói chắc chiều nào đúng
+        assert_eq!(chon(&[(72.9, 0), (83.3, 23), (52.1, 0), (31.5, 0)]), Some(1));
+        assert_eq!(chon(&[(38.9, 4), (11.7, 0), (69.1, 12), (32.3, 0)]), Some(2));
+        assert_eq!(chon(&[(38.9, 4), (11.7, 0), (46.0, 14), (32.3, 0)]), None);
         assert!(!dang_ngo(&[]));
     }
 }

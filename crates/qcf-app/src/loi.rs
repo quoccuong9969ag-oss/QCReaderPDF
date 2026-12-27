@@ -133,7 +133,10 @@ fn ke_hong(p: &Path, b: &BaoCao) -> String {
         s += &format!(" Trang thiếu một phần nội dung: {ds}.");
     }
     if b.doan_thu_tu {
-        s += " Danh sách trang bị mất nên thứ tự trang là phỏng đoán.";
+        s += " Danh sách trang bị mất nên thứ tự trang là phỏng đoán, và không biết file gốc có bao nhiêu trang.";
+    }
+    if b.tu_anh > 0 {
+        s += &format!(" {} trang cuối được dựng lại từ ảnh quét còn sót trong file.", b.tu_anh);
     }
     s + " Hãy đối chiếu với bản gốc rồi bấm Lưu để ghi ra file mới."
 }

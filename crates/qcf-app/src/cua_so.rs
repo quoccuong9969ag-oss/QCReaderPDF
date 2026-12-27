@@ -1065,7 +1065,7 @@ fn mo_cach(p: &Path, kiem: bool) {
     }
     let nhac = bao_nhac();
     if kiem && !nhac {
-        hop_bao("Không thấy chỗ hỏng: đọc được đủ trang và nội dung mọi trang.\n\nApp chỉ kiểm được cấu trúc file, không biết ảnh quét có bị sọc hay mờ không.", MB_OK | MB_ICONINFORMATION);
+        hop_bao("Không thấy chỗ hỏng trong cấu trúc file, đọc được đủ trang.\n\nRiêng ảnh quét bị hỏng dở (sọc, xám một nửa) thì app không nhận ra được: hãy lướt xem các trang.", MB_OK | MB_ICONINFORMATION);
     }
 }
 

@@ -1500,6 +1500,7 @@ dependencies = [
  "qcf-image",
  "qcf-ocr",
  "qcf-pdf",
+ "serde_json",
  "windows-sys 0.61.2",
 ]
 
