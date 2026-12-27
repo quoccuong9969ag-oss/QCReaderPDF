@@ -8,7 +8,14 @@
 - Thêm "Sửa file PDF hỏng" trong Công cụ. Khi mở file hỏng bình thường, app cũng tự thử sửa. App báo phần nào mất hoặc có thể thiếu; file gốc giữ nguyên.
 - Sửa: chép chữ từ file đã lưu bị lặp ở những dòng vừa sửa.
 - Vẽ lại sạch khung bên phải khi đổi từ soát chữ sang Tìm trong nhiều file.
-- Kết quả OCR của trang đúng chiều giữ như 1.3.0.
+- Kết quả OCR của trang đúng chiều giữ như 1.3.1.
+
+## 1.3.1 - 2026-12-26
+- Cuộn, phóng to và mở cột ảnh trang không còn làm cửa sổ khựng với bản quét. Trang kế được vẽ sẵn; khi phóng to, hình cũ hiện tạm rồi nét dần.
+- Ô Tìm (Ctrl+F) không còn làm cửa sổ đứng với file dài: kết quả hiện dần và số trang đã tìm có ở thanh trạng thái.
+- Mở file dài nhanh hơn: trang đầu hiện ngay, số trang cần OCR hiện sau.
+- Hoàn tác tốn ít RAM hơn với file lớn: giữ tối đa 200 MB, ít nhất 3 bước. File thường vẫn giữ 10 bước.
+- Phần đọc chữ OCR không đổi.
 
 ## 1.3.0 - 2026-12-25
 - Thêm "Xóa hẳn một vùng (thông tin mật)" trong Sửa: xóa cả ảnh lẫn chữ của vùng chọn, không khôi phục được từ file mới. App báo nếu mã số vừa xóa còn ở chỗ khác trong file.

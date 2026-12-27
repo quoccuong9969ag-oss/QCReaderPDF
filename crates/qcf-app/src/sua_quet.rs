@@ -468,7 +468,7 @@ mod kiem {
         let mut m = pdf().moi();
         m.them_trang_anh(&a, D).unwrap();
         m.luu(&d.join("quet.pdf"), &[]).unwrap();
-        let mut l = Loi::moi(pdf(), d.join("td.txt"));
+        let mut l = Loi::moi(pdf(), d.join("td.txt"), || {});
         l.mo(&d.join("quet.pdf")).unwrap();
         let ma = l.trang[0].ma;
         l.nhan_kq(ma, k);

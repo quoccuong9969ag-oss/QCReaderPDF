@@ -4,6 +4,7 @@
 
 mod doc_nen;
 mod loi;
+mod nen;
 mod sua_quet;
 mod viec_phu;
 

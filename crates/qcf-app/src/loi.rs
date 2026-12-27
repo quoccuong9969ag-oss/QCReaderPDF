@@ -1,15 +1,25 @@
 //! Trạng thái tài liệu đang mở và mọi thao tác, không dính tới cửa sổ. Tọa độ trang tính bằng điểm (1/72 inch).
+use crate::nen::{Anh, Loai, Nen, Tin};
 use anyhow::{anyhow, bail, Context, Result};
 use image::RgbImage;
 use qcf_export::{bo_cuc, qc, so_sanh::Ben, tim::Kim, trang as doc_trang, Khoi};
 use qcf_image::tep::cac_trang;
 use qcf_ocr::{chu::TuDien, Hop, KetQuaTrang, Tu};
 use qcf_pdf::{sua::{DoanSua, Kieu}, BaoCao, CanMatKhau, Pdf, TaiLieu};
-use std::{collections::HashMap, path::{Path, PathBuf}};
+use std::{cell::Cell, collections::HashMap, path::{Path, PathBuf}, rc::Rc, time::{Duration, Instant}};
 
 pub const KHE: i32 = 12;
 const SO_HOAN_TAC: usize = 10;
+/// Mỗi bước hoàn tác giữ nguyên một bản của file. File lớn thì giữ ít bước hơn để máy 8 GB không bị chiếm RAM.
+const RAM_HOAN_TAC: usize = 200 << 20;
+const HOAN_TAC_IT_NHAT: usize = 3;
+/// Trang chưa có hình nào thì chờ chừng này trước khi hiện trang trắng: trang chữ vẽ kịp nên không bị nháy.
+const CHO_VE: Duration = Duration::from_millis(20);
+/// Trang to hơn (điểm ảnh) thì không vẽ sẵn và không giữ lại khi đã cuộn qua, mỗi trang tốn hơn 32 MB.
+const KE_TOI_DA: u64 = 8_000_000;
+/// Ghép ảnh vào PDF: cứ chừng này trang thì nén một lần cho đỡ RAM.
 const SO_ANH_GIU: usize = 4;
+const SO_ANH_NHO: usize = 200;
 
 #[derive(Clone)]
 pub struct TrangMo {
@@ -22,13 +32,45 @@ pub struct TrangMo {
     pub ocr: bool,
     /// Đã dựng bảng cho trang có sẵn chữ.
     co_bang: bool,
+    /// Trang phải OCR không, nếu đã xem.
+    can: Cell<Option<bool>>,
+    /// Chữ trong lớp chữ ẩn của trang quét chưa OCR, chỉ dùng để tìm.
+    an: Option<KetQuaTrang>,
+}
+
+impl TrangMo {
+    fn moi(ma: u32, rong: f32, cao: f32, kq: Option<KetQuaTrang>) -> Self {
+        Self { ma, rong, cao, ocr: kq.is_some(), kq, co_bang: false, can: Cell::new(None), an: None }
+    }
 }
 
 struct AnhTrang {
     ma: u32,
     w: u32,
     h: u32,
+    /// Rỗng: trang này không vẽ được.
     d: Vec<u8>,
+    /// Trang đã sửa sau khi vẽ: tạm hiện cho tới khi có hình mới.
+    cu: bool,
+}
+
+/// Lượt tìm đang chạy: đã xét `k` trang, tính vòng từ trang `tu`.
+struct DoTim {
+    kim: Kim,
+    tu: usize,
+    k: usize,
+    da_nhay: bool,
+}
+
+/// Những gì luồng nền vừa làm xong mà cửa sổ phải hiện.
+#[derive(Default)]
+pub struct Moi {
+    pub trang: bool,
+    pub soat: bool,
+    pub nho: Vec<u32>,
+    pub tim: bool,
+    /// Đã xem hết các trang có cần OCR không.
+    pub loai: bool,
 }
 
 struct Luu {
@@ -80,6 +122,22 @@ pub struct Loi {
     pub vw: i32,
     pub vh: i32,
     kho: Vec<AnhTrang>,
+    nho: Vec<AnhTrang>,
+    /// Ảnh vùng đang soát, và ảnh khung soát đang cần.
+    anh_soat: Option<(Anh, Vec<u8>)>,
+    soat_can: Option<Anh>,
+    nen: Rc<Nen>,
+    moi: Moi,
+    /// Số trang còn chờ xem có cần OCR không.
+    loai_con: usize,
+    /// Trang quét đầu tiên dưới 200 dpi.
+    dpi_thap: Option<(usize, u32)>,
+    do_tim: Option<DoTim>,
+    /// Vùng nhớ của khung nhìn, dùng lại cho lần vẽ sau.
+    dem: Vec<u8>,
+    /// Lần cuộn gần nhất đi xuống, để vẽ sẵn trang kế đúng hướng.
+    xuong: bool,
+    cy_cu: i32,
     hoan_tac: Vec<Luu>,
     ma_moi: u32,
     pub soat: Option<(usize, Muc)>,
@@ -160,9 +218,10 @@ pub fn noi_tu_dien(ho_so: Option<PathBuf>, canh: &Path) -> PathBuf {
 }
 
 impl Loi {
-    pub fn moi(pdf: Pdf, td_tep: PathBuf) -> Self {
+    /// `bao` được gọi ở luồng nền khi có tin cho `nhan_nen`.
+    pub fn moi(pdf: Pdf, td_tep: PathBuf, bao: impl Fn() + Send + 'static) -> Self {
         Self {
-            pdf, td: TuDien::doc(&td_tep), td_tep, tl: None, nguon: vec![], trang: vec![], zoom: 1.0, vua: true, cx: 0, cy: 0, vw: 800, vh: 600, kho: vec![], hoan_tac: vec![],
+            pdf, td: TuDien::doc(&td_tep), td_tep, tl: None, nguon: vec![], trang: vec![], zoom: 1.0, vua: true, cx: 0, cy: 0, vw: 800, vh: 600, kho: vec![], nho: vec![], anh_soat: None, soat_can: None, nen: Rc::new(Nen::moi(bao)), moi: Moi::default(), loai_con: 0, dpi_thap: None, do_tim: None, dem: vec![], xuong: true, cy_cu: 0, hoan_tac: vec![],
             ma_moi: 0, soat: None, tim_chu: String::new(), tim: vec![], tim_vt: 0, da_doi: false, che_do: CheDo::Xem, sua: None, keo: None, nhac: vec![], mat_khau: HashMap::new(),
         }
     }
@@ -231,7 +290,7 @@ impl Loi {
                 let (rong, cao) = t.co_trang(i)?;
                 self.ma_moi += 1;
                 let kq = doc_trang::kq_da_luu(t, i);
-                Ok(TrangMo { ma: self.ma_moi, rong, cao, ocr: kq.is_some(), kq, co_bang: false })
+                Ok(TrangMo::moi(self.ma_moi, rong, cao, kq))
             })
             .collect()
     }
@@ -255,8 +314,16 @@ impl Loi {
         if trang.is_empty() {
             bail!("File không có trang nào");
         }
+        self.nen.doi(Some(t.ban_doc()));
         (self.tl, self.trang, self.nguon) = (Some(t), trang, vec![p.to_path_buf()]);
         self.kho.clear();
+        self.nho.clear();
+        (self.anh_soat, self.moi, self.dpi_thap, self.do_tim) = (None, Moi::default(), None, None);
+        // Xem từng trang có cần OCR không mất cả giây với file dài, nên làm sau khi đã hiện trang đầu
+        let ds: Vec<(u32, usize)> = self.trang.iter().enumerate().filter(|t| t.1.kq.is_none()).map(|(i, t)| (t.ma, i)).collect();
+        self.loai_con = ds.len();
+        self.moi.loai = ds.is_empty();
+        self.nen.phan_loai(ds);
         self.hoan_tac.clear();
         (self.cx, self.cy, self.soat, self.da_doi, self.che_do, self.sua) = (0, 0, None, doi, CheDo::Xem, None);
         self.tim.clear();
@@ -287,19 +354,23 @@ impl Loi {
 
     fn ghi_nho(&mut self) -> Result<()> {
         let d = self.tl.as_ref().context("Chưa mở file nào")?.thanh_byte()?;
-        if self.hoan_tac.len() == SO_HOAN_TAC {
-            self.hoan_tac.remove(0);
-        }
         self.hoan_tac.push(Luu { d, trang: self.trang.clone() });
+        let mut tong: usize = self.hoan_tac.iter().map(|l| l.d.len()).sum();
+        while self.hoan_tac.len() > SO_HOAN_TAC || (tong > RAM_HOAN_TAC && self.hoan_tac.len() > HOAN_TAC_IT_NHAT) {
+            tong -= self.hoan_tac.remove(0).d.len();
+        }
         Ok(())
     }
 
     /// Chạy một thao tác sửa; lỗi giữa chừng thì trả lại nguyên trạng.
     pub(crate) fn lam<T>(&mut self, f: impl FnOnce(&mut Self) -> Result<T>) -> Result<T> {
         self.ghi_nho()?;
+        // Luồng nền không được dùng kết quả của tài liệu đang sửa dở
+        self.nen.doi(None);
         let r = f(self);
         match &r {
             Ok(_) => {
+                self.doi_ban();
                 self.da_doi = true;
                 self.sua = None;
                 self.tim.clear();
@@ -311,6 +382,13 @@ impl Loi {
         r
     }
 
+    /// Tài liệu vừa đổi: đưa bản mới cho luồng nền, bỏ các việc đang chờ của bản cũ.
+    fn doi_ban(&mut self) {
+        self.nen.doi(self.tl.as_ref().map(TaiLieu::ban_doc));
+        (self.do_tim, self.anh_soat) = (None, None);
+        self.loai_con = 0;
+    }
+
     pub fn co_hoan_tac(&self) -> bool {
         !self.hoan_tac.is_empty()
     }
@@ -319,7 +397,8 @@ impl Loi {
         let Some(l) = self.hoan_tac.pop() else { return Ok(false) };
         self.tl = Some(self.pdf.tu_byte(l.d)?);
         self.trang = l.trang;
-        self.kho.clear();
+        self.doi_ban();
+        self.kho.iter_mut().chain(&mut self.nho).for_each(|k| k.cu = true);
         (self.soat, self.sua) = (None, None);
         self.tim.clear();
         self.chan_cuon();
@@ -434,68 +513,172 @@ impl Loi {
         self.chan_cuon();
     }
 
-    pub fn anh_nho(&self, i: usize, w: u32) -> Option<(u32, u32, Vec<u8>)> {
+    /// Ảnh nhỏ của trang, rộng `w`. Chưa có thì nhờ luồng nền vẽ; trang vừa sửa thì tạm trả về ảnh cũ.
+    pub fn anh_nho(&self, i: usize, w: u32) -> Option<(u32, u32, &[u8])> {
         let t = self.trang.get(i)?;
         let h = ((w as f32 * t.cao / t.rong) as u32).max(1);
-        Some((w, h, self.tl.as_ref()?.ve_bgra(i, w, h).ok()?))
+        let co = self.nho.iter().find(|k| k.ma == t.ma);
+        if !co.is_some_and(|k| !k.cu && (k.w, k.h) == (w, h)) {
+            self.nen.ve_nho(Anh::trang(Loai::Nho, t.ma, i, w, h));
+        }
+        co.filter(|k| !k.d.is_empty()).map(|k| (k.w, k.h, k.d.as_slice()))
     }
 
-    /// Ảnh gốc quanh mục đang soát, vừa khung rw x rh.
-    pub fn anh_soat(&self, rw: i32, rh: i32) -> Option<(i32, i32, Vec<u8>)> {
+    /// Ảnh gốc quanh mục đang soát, vừa khung rw x rh. Chưa vẽ kịp thì phóng tạm từ hình trang đang có.
+    pub fn anh_soat(&mut self, rw: i32, rh: i32) -> Option<(i32, i32, Vec<u8>)> {
+        self.soat_can = None;
         let (i, m) = self.soat?;
         let h = self.hop_muc(i, m)?;
         let t = &self.trang[i];
         let (w, c) = (h[2] - h[0], h[3] - h[1]);
         let z = (rh as f32 / (c * 1.7).max(1.0)).min(rw as f32 / (w * 1.15).max(1.0)).clamp(0.5, 8.0);
-        let (x, y) = ((h[0] + h[2]) / 2.0 * z - rw as f32 / 2.0, (h[1] + h[3]) / 2.0 * z - rh as f32 / 2.0);
-        self.tl.as_ref()?.ve_vung(i, (t.rong * z) as u32, (t.cao * z) as u32, x as i32, y as i32, rw.max(1) as u32, rh.max(1) as u32).ok().map(|d| (rw.max(1), rh.max(1), d))
-    }
-
-    /// Độ phân giải của ảnh quét đầu tiên nếu dưới 200 dpi.
-    pub fn dpi_thap(&self) -> Option<u32> {
-        let t = self.tl.as_ref()?;
-        (0..self.trang.len()).filter_map(|i| t.dpi_anh(i).ok().flatten()).find(|d| *d < 195.0).map(|d| d.round() as u32)
-    }
-
-    /// Vẽ khung nhìn ra điểm ảnh BGRA cỡ vw x vh.
-    pub fn ve(&mut self) -> Vec<u8> {
-        let (vw, vh) = (self.vw.max(1), self.vh.max(1));
-        let mut a = vec![0u8; (vw * vh * 4) as usize];
-        for p in a.chunks_exact_mut(4) {
-            p.copy_from_slice(&[160, 160, 160, 255]);
+        let (x, y) = (((h[0] + h[2]) / 2.0 * z - rw as f32 / 2.0) as i32, ((h[1] + h[3]) / 2.0 * z - rh as f32 / 2.0) as i32);
+        let (rw, rh) = (rw.max(1), rh.max(1));
+        let a = Anh { loai: Loai::Soat, ma: t.ma, i, rong: ((t.rong * z) as u32).max(1), cao: ((t.cao * z) as u32).max(1), x, y, w: rw as u32, h: rh as u32 };
+        if let Some((k, d)) = &self.anh_soat {
+            if *k == a {
+                return (!d.is_empty()).then(|| (rw, rh, d.clone()));
+            }
         }
-        let Some(tl) = &self.tl else { return a };
-        let hien: Vec<usize> = (self.trang_o(self.cy)..self.trang.len())
-            .map(|i| (i, self.khung(i)))
-            .take_while(|(_, k)| k.1 < self.cy + vh)
-            .filter(|(_, k)| k.1 + k.3 > self.cy)
-            .map(|k| k.0)
-            .collect();
-        // Chỉ giữ ảnh của trang đang thấy và trang kề, để RAM không tăng theo số trang
-        let giu: Vec<u32> = hien.iter().flat_map(|&i| [i.saturating_sub(1), i, i + 1]).filter_map(|i| self.trang.get(i)).map(|t| t.ma).collect();
-        self.kho.retain(|k| giu.contains(&k.ma));
+        self.soat_can = Some(a);
+        self.xin_ve();
+        let mut d = vec![255u8; (rw * rh * 4) as usize];
+        if let Some(k) = self.kho.iter().find(|k| k.ma == a.ma && !k.cu) {
+            dan(&mut d, rw, rh, k, (-x, -y, a.rong as i32, a.cao as i32));
+        }
+        Some((rw, rh, d))
+    }
+
+    /// Độ phân giải của ảnh quét đầu tiên nếu dưới 200 dpi. Chỉ biết sau khi `Moi::loai` báo xong.
+    pub fn dpi_thap(&self) -> Option<u32> {
+        self.dpi_thap.map(|d| d.1)
+    }
+
+    fn trang_hien(&self) -> Vec<usize> {
+        let day = self.cy + self.vh.max(1);
+        (self.trang_o(self.cy)..self.trang.len()).map(|i| (i, self.khung(i))).take_while(|(_, k)| k.1 < day).filter(|(_, k)| k.1 + k.3 > self.cy).map(|k| k.0).collect()
+    }
+
+    /// Giao luồng nền các ảnh còn thiếu: trang đang thấy, ảnh khung soát, rồi trang kế theo hướng cuộn.
+    fn xin_ve(&mut self) {
+        let nen = self.nen.clone();
+        nen.ve(|tin| {
+            tin.into_iter().for_each(|t| self.nhan(t));
+            let hien = self.trang_hien();
+            let anh = |i: usize| {
+                let k = self.khung(i);
+                Anh::trang(Loai::Trang, self.trang[i].ma, i, k.2.max(1) as u32, k.3.max(1) as u32)
+            };
+            let nhe = |a: &Anh| a.w as u64 * a.h as u64 <= KE_TOI_DA;
+            // Chỉ giữ ảnh của trang đang thấy và trang kề, để RAM không tăng theo số trang
+            let gan: Vec<Anh> = hien.iter().flat_map(|&i| [i.saturating_sub(1), i + 1]).filter(|&i| i < self.trang.len()).map(anh).filter(nhe).collect();
+            let mut ds: Vec<Anh> = hien.iter().map(|&i| anh(i)).collect();
+            let giu: Vec<u32> = ds.iter().chain(&gan).map(|a| a.ma).collect();
+            let ke = if self.xuong { hien.last().map(|i| i + 1) } else { hien.first().and_then(|i| i.checked_sub(1)) };
+            let ke = ke.filter(|&i| i < self.trang.len()).map(anh).filter(nhe);
+            ds.extend(self.soat_can);
+            ds.extend(ke);
+            self.kho.retain(|k| giu.contains(&k.ma));
+            ds.retain(|a| a.loai != Loai::Trang || !self.kho.iter().any(|k| k.ma == a.ma && !k.cu && (k.w, k.h) == (a.w, a.h)));
+            ds
+        });
+    }
+
+    /// Cất một tin của luồng nền và ghi lại thứ cửa sổ phải hiện lại.
+    fn nhan(&mut self, t: Tin) {
+        match t {
+            Tin::Ve(a, d) => match a.loai {
+                Loai::Trang => {
+                    self.kho.retain(|k| k.ma != a.ma);
+                    self.kho.push(AnhTrang { ma: a.ma, w: a.w, h: a.h, d, cu: false });
+                    self.moi.trang |= self.trang_hien().iter().any(|&i| self.trang[i].ma == a.ma);
+                }
+                Loai::Nho => {
+                    self.nho.retain(|k| k.ma != a.ma);
+                    if self.nho.len() >= SO_ANH_NHO {
+                        self.nho.remove(0);
+                    }
+                    self.nho.push(AnhTrang { ma: a.ma, w: a.w, h: a.h, d, cu: false });
+                    self.moi.nho.push(a.ma);
+                }
+                Loai::Soat => {
+                    if self.soat_can == Some(a) {
+                        self.soat_can = None;
+                    }
+                    self.anh_soat = Some((a, d));
+                    self.moi.soat = true;
+                }
+            },
+            Tin::Chu(ma, can, k) => {
+                if let Some(t) = self.trang.iter_mut().find(|t| t.ma == ma && t.kq.is_none()) {
+                    t.can.set(Some(can));
+                    if can {
+                        t.an = Some(k);
+                    } else {
+                        t.kq = Some(k);
+                    }
+                }
+                self.tiep_tim();
+                self.moi.tim = true;
+            }
+            Tin::Loai(ma, can, dpi) => {
+                if let Some(i) = self.trang.iter().position(|t| t.ma == ma) {
+                    self.trang[i].can.set(Some(can));
+                    if let Some(d) = dpi.filter(|d| *d < 195.0) {
+                        self.dpi_thap.get_or_insert((i, d.round() as u32));
+                    }
+                }
+                self.loai_con = self.loai_con.saturating_sub(1);
+                self.moi.loai |= self.loai_con == 0;
+            }
+        }
+    }
+
+    /// Nhận mọi tin đang chờ của luồng nền.
+    pub fn nhan_nen(&mut self) -> Moi {
+        for t in self.nen.tin_moi() {
+            self.nhan(t);
+        }
+        std::mem::take(&mut self.moi)
+    }
+
+    /// Dựng khung nhìn thành điểm ảnh BGRA cỡ vw x vh. Trang chưa vẽ kịp thì hiện tạm hình cũ kéo giãn, hoặc trang trắng.
+    pub fn ve(&mut self) -> &[u8] {
+        let (vw, vh) = (self.vw.max(1), self.vh.max(1));
+        let mut a = std::mem::take(&mut self.dem);
+        a.clear();
+        a.resize((vw * vh * 4) as usize, 160);
+        for p in a.chunks_exact_mut(4) {
+            p[3] = 255;
+        }
+        if self.tl.is_none() {
+            self.dem = a;
+            return &self.dem;
+        }
+        if self.cy != self.cy_cu {
+            (self.xuong, self.cy_cu) = (self.cy > self.cy_cu, self.cy);
+        }
+        self.xin_ve();
+        let hien = self.trang_hien();
+        let het = Instant::now() + CHO_VE;
+        while hien.iter().any(|&i| !self.kho.iter().any(|k| k.ma == self.trang[i].ma)) {
+            let con = het.saturating_duration_since(Instant::now());
+            let Some(t) = (!con.is_zero()).then(|| self.nen.cho(con)).flatten() else { break };
+            self.nhan(t);
+        }
+        // Mọi hình đã tới đều có mặt trong lần vẽ này
+        self.moi.trang = false;
         for &i in &hien {
             let (kx, ky, w, h) = self.khung(i);
-            let (w, h) = (w.max(1) as u32, h.max(1) as u32);
-            let ma = self.trang[i].ma;
-            if !self.kho.iter().any(|k| k.ma == ma && (k.w, k.h) == (w, h)) {
-                self.kho.retain(|k| k.ma != ma);
-                match tl.ve_bgra(i, w, h) {
-                    Ok(d) => self.kho.push(AnhTrang { ma, w, h, d }),
-                    Err(_) => continue,
+            let o = (kx - self.cx, ky - self.cy, w.max(1), h.max(1));
+            match self.kho.iter().find(|k| k.ma == self.trang[i].ma) {
+                Some(k) => dan(&mut a, vw, vh, k, o),
+                None => {
+                    let (x0, x1) = (o.0.clamp(0, vw), (o.0 + o.2).clamp(0, vw));
+                    for y in o.1.max(0)..(o.1 + o.3).min(vh) {
+                        a[((y * vw + x0) * 4) as usize..((y * vw + x1) * 4) as usize].fill(255);
+                    }
                 }
-            }
-            let t = self.kho.iter().find(|k| k.ma == ma).unwrap();
-            let (x0, y0) = (kx - self.cx, ky - self.cy);
-            let (a0, a1) = (x0.max(0), (x0 + w as i32).min(vw));
-            if a1 <= a0 {
-                continue;
-            }
-            for y in y0.max(0)..(y0 + h as i32).min(vh) {
-                let n = ((y - y0) as usize * w as usize + (a0 - x0) as usize) * 4;
-                let m = ((y * vw + a0) * 4) as usize;
-                let l = (a1 - a0) as usize * 4;
-                a[m..m + l].copy_from_slice(&t.d[n..n + l]);
             }
         }
         let mut b = Buc { a: &mut a, w: vw, h: vh };
@@ -526,13 +709,19 @@ impl Loi {
         if let Some((i, h)) = self.keo {
             b.vien(self.hop_man(i, h), [215, 120, 0], 1);
         }
-        a
+        self.dem = a;
+        &self.dem
     }
 
     // ---- Nội dung chữ ----
 
     pub fn can_ocr(&self, i: usize) -> bool {
-        self.trang[i].kq.is_none() && self.tl.as_ref().is_some_and(|t| doc_trang::can_ocr(t, i).unwrap_or(true))
+        let (t, Some(tl)) = (&self.trang[i], &self.tl) else { return false };
+        t.kq.is_none() && t.can.get().unwrap_or_else(|| {
+            let c = doc_trang::can_ocr(tl, i).unwrap_or(true);
+            t.can.set(Some(c));
+            c
+        })
     }
 
     /// Các trang cần OCR, bắt đầu từ trang đang xem.
@@ -546,9 +735,11 @@ impl Loi {
         let i = self.trang.iter().position(|t| t.ma == ma)?;
         let xoay = kq.xoay;
         if xoay != 0 {
-            let t = self.tl.as_mut()?;
-            t.xoay_trang(&[i], xoay).ok()?;
-            let (rong, cao) = t.co_trang(i).ok()?;
+            // Luồng nền không được dùng kết quả của chiều cũ
+            self.nen.doi(None);
+            let co = self.tl.as_mut().and_then(|t| t.xoay_trang(&[i], xoay).and_then(|_| t.co_trang(i)).ok());
+            self.doi_ban();
+            let (rong, cao) = co?;
             // Mã mới: ảnh trang và việc OCR của chiều cũ không còn dùng được
             self.ma_moi += 1;
             let c = &mut self.trang[i];
@@ -557,7 +748,7 @@ impl Loi {
             self.chan_cuon();
         }
         let t = &mut self.trang[i];
-        (t.kq, t.ocr) = (Some(kq), true);
+        (t.kq, t.ocr, t.an) = (Some(kq), true, None);
         self.da_doi = true;
         (xoay != 0).then_some(i)
     }
@@ -607,52 +798,84 @@ impl Loi {
 
     // ---- Tìm ----
 
-    /// Tìm và nhảy tới kết quả đầu tiên từ chỗ đang xem. Trả về (thứ tự, tổng số).
-    pub fn tim(&mut self, s: &str) -> Result<(usize, usize)> {
+    /// Tìm `s` từ trang `tu` (mặc định là trang đang xem) và nhảy tới kết quả đầu tiên. Đang có kết quả của `s` thì sang kết quả kế.
+    /// Trang chưa có chữ được luồng nền lấy dần; kết quả tới sau qua `nhan_nen`.
+    pub fn tim_nen(&mut self, s: &str, tu: Option<usize>) {
         let Some(kim) = Kim::moi(s).filter(|_| !self.trang.is_empty()) else {
             self.tim.clear();
             self.tim_chu.clear();
-            return Ok((0, 0));
+            self.do_tim = None;
+            return;
         };
-        if self.tim_chu == s && !self.tim.is_empty() {
-            self.tim_vt = (self.tim_vt + 1) % self.tim.len();
-        } else {
-            self.tim_chu = s.into();
-            self.tim.clear();
-            for i in 0..self.trang.len() {
-                self.nap_chu(i)?;
-                // Trang quét chưa OCR nhưng có lớp chữ ẩn của phần mềm khác hoặc bản app cũ: vẫn tìm được
-                let an = match self.trang[i].kq {
-                    None => Some(doc_trang::lay_chu(self.tl.as_ref().unwrap(), i, &self.td)?),
-                    _ => None,
-                };
-                let k = an.as_ref().or(self.trang[i].kq.as_ref()).unwrap();
-                for c in kim.tim(k.tu.iter().map(|w| w.c.as_str())) {
-                    self.tim.push((i, k.tu[c].iter().map(|w| w.hop).collect()));
-                }
+        if tu.is_none() && self.tim_chu == s && (!self.tim.is_empty() || self.do_tim.is_some()) {
+            if !self.tim.is_empty() {
+                self.tim_vt = (self.tim_vt + 1) % self.tim.len();
+                self.hien_tim();
             }
-            let d = self.trang_dang_xem();
-            self.tim_vt = self.tim.iter().position(|t| t.0 >= d).unwrap_or(0);
+            return;
         }
-        if let Some((i, h)) = self.tim.get(self.tim_vt).cloned() {
-            self.hien_hop(i, h[0]);
-            return Ok((self.tim_vt + 1, self.tim.len()));
-        }
-        Ok((0, 0))
+        self.tim_chu = s.into();
+        self.tim.clear();
+        self.tim_vt = 0;
+        let (n, tu) = (self.trang.len(), tu.unwrap_or_else(|| self.trang_dang_xem()));
+        let thieu = (0..n).map(|k| (tu + k) % n).filter(|&i| self.trang[i].kq.is_none() && self.trang[i].an.is_none()).map(|i| (self.trang[i].ma, i)).collect();
+        self.nen.chu(thieu, &self.td);
+        self.do_tim = Some(DoTim { kim, tu, k: 0, da_nhay: false });
+        self.tiep_tim();
     }
 
-    /// Tìm rồi nhảy tới kết quả đầu tiên kể từ trang `i`.
-    pub fn tim_tu_trang(&mut self, s: &str, i: usize) -> Result<(usize, usize)> {
-        self.tim.clear();
-        self.toi_trang(i);
-        self.tim(s)?;
-        if let Some(n) = self.tim.iter().position(|t| t.0 >= i) {
-            self.tim_vt = n;
-            let (i, h) = self.tim[n].clone();
-            self.toi_trang(i);
+    /// Xét tiếp các trang đã có chữ, theo thứ tự vòng từ trang bắt đầu, để kết quả đầu tiên luôn là chỗ gần nhất.
+    fn tiep_tim(&mut self) {
+        let Some(mut d) = self.do_tim.take() else { return };
+        let n = self.trang.len();
+        while d.k < n {
+            let i = (d.tu + d.k) % n;
+            let Some(k) = self.trang[i].kq.as_ref().or(self.trang[i].an.as_ref()) else {
+                self.do_tim = Some(d);
+                return;
+            };
+            let thay: Vec<(usize, Vec<Hop>)> = d.kim.tim(k.tu.iter().map(|w| w.c.as_str())).into_iter().map(|c| (i, k.tu[c].iter().map(|w| w.hop).collect())).collect();
+            d.k += 1;
+            if thay.is_empty() {
+                continue;
+            }
+            let (vt, so) = (self.tim.partition_point(|t| t.0 < i), thay.len());
+            self.tim.splice(vt..vt, thay);
+            if !d.da_nhay {
+                d.da_nhay = true;
+                self.tim_vt = vt;
+                self.hien_tim();
+            } else if vt <= self.tim_vt {
+                self.tim_vt += so;
+            }
+        }
+    }
+
+    fn hien_tim(&mut self) {
+        if let Some((i, h)) = self.tim.get(self.tim_vt).cloned() {
             self.hien_hop(i, h[0]);
         }
-        Ok((self.tim_vt + 1, self.tim.len()))
+    }
+
+    /// Số trang đã xét của lượt tìm đang chạy; None nếu đã tìm xong.
+    pub fn dang_tim(&self) -> Option<usize> {
+        self.do_tim.as_ref().map(|d| d.k)
+    }
+
+    /// (thứ tự, tổng số) kết quả, (0, 0) nếu không có.
+    pub fn so_tim(&self) -> (usize, usize) {
+        if self.tim.is_empty() { (0, 0) } else { (self.tim_vt + 1, self.tim.len()) }
+    }
+
+    /// Tìm và chờ tới khi xong.
+    #[cfg(test)]
+    pub fn tim(&mut self, s: &str) -> Result<(usize, usize)> {
+        self.tim_nen(s, None);
+        while self.do_tim.is_some() {
+            let t = self.nen.cho(Duration::from_secs(20)).context("Luồng nền không trả lời")?;
+            self.nhan(t);
+        }
+        Ok(self.so_tim())
     }
 
     // ---- So sánh ----
@@ -874,7 +1097,7 @@ impl Loi {
                 // Vị trí chữ không còn đúng sau khi xoay: trang quét phải OCR lại
                 let (rong, cao) = s.tl.as_ref().unwrap().co_trang(i)?;
                 s.ma_moi += 1;
-                s.trang[i] = TrangMo { ma: s.ma_moi, rong, cao, kq: None, ocr: false, co_bang: false };
+                s.trang[i] = TrangMo::moi(s.ma_moi, rong, cao, None);
             }
             s.soat = None;
             s.chan_cuon();
@@ -906,7 +1129,10 @@ impl Loi {
     // ---- Sửa nội dung ----
 
     pub(crate) fn doi_trang(&mut self, i: usize) {
-        self.kho.retain(|k| k.ma != self.trang[i].ma);
+        let ma = self.trang[i].ma;
+        self.kho.iter_mut().chain(&mut self.nho).filter(|k| k.ma == ma).for_each(|k| k.cu = true);
+        self.trang[i].can.set(None);
+        self.trang[i].an = None;
         if !self.trang[i].ocr {
             self.trang[i].kq = None;
             self.trang[i].co_bang = false;
@@ -1092,8 +1318,7 @@ impl Loi {
             });
             // Mã mới: kết quả OCR đang chạy dở của trang cũ không được đưa chữ đã xóa trở lại
             s.ma_moi += 1;
-            let c = &s.trang[i];
-            s.trang[i] = TrangMo { ma: s.ma_moi, rong: c.rong, cao: c.cao, ocr: kq.is_some(), kq, co_bang: false };
+            s.trang[i] = TrangMo::moi(s.ma_moi, s.trang[i].rong, s.trang[i].cao, kq);
             s.soat = None;
             Ok(())
         })?;
@@ -1146,6 +1371,29 @@ fn noi_hop(h: Hop, n: f32) -> Hop {
 }
 fn noi_ra(h: [i32; 4], n: i32) -> [i32; 4] {
     [h[0] - n, h[1] - n, h[2] + n, h[3] + n]
+}
+
+/// Dán hình trang vào ảnh `a` cỡ w x h, tại khung (x, y, rộng, cao). Hình khác cỡ khung thì kéo giãn, chỉ để xem tạm.
+fn dan(a: &mut [u8], w: i32, h: i32, k: &AnhTrang, (x0, y0, rong, cao): (i32, i32, i32, i32)) {
+    let (a0, a1) = (x0.max(0), (x0 + rong).min(w));
+    if a1 <= a0 || k.d.is_empty() {
+        return;
+    }
+    let (kw, kh) = (k.w as usize, k.h as i64);
+    let khop = (k.w as i32, k.h as i32) == (rong, cao);
+    let cot: Vec<usize> = if khop { vec![] } else { (a0..a1).map(|x| ((x - x0) as i64 * k.w as i64 / rong as i64) as usize * 4).collect() };
+    for y in y0.max(0)..(y0 + cao).min(h) {
+        let hang = ((y - y0) as i64 * kh / cao as i64) as usize * kw * 4;
+        let ra = &mut a[((y * w + a0) * 4) as usize..((y * w + a1) * 4) as usize];
+        if khop {
+            let n = hang + (a0 - x0) as usize * 4;
+            ra.copy_from_slice(&k.d[n..n + ra.len()]);
+        } else {
+            for (p, c) in ra.chunks_exact_mut(4).zip(&cot) {
+                p.copy_from_slice(&k.d[hang + c..hang + c + 4]);
+            }
+        }
+    }
 }
 
 /// Vùng điểm ảnh BGRA để vẽ đè.
@@ -1207,7 +1455,7 @@ mod kiem {
         let p = d.join("Tài liệu mẫu.pdf");
         // Ảnh nền trắng phủ cả trang làm trang bị coi là bản quét, nên che bằng cách chỉ giữ chữ
         t.luu(&p, &[]).unwrap();
-        let mut l = Loi::moi(pdf(), d.join("tu_dien.txt"));
+        let mut l = Loi::moi(pdf(), d.join("tu_dien.txt"), || {});
         l.mo(&p).unwrap();
         (l, p)
     }
@@ -1257,7 +1505,7 @@ mod kiem {
         assert_eq!(c(&l), ["Lương", "tháng"]);
         let q = p.with_file_name("Đã xóa.pdf");
         l.luu(&q).unwrap();
-        let mut m = Loi::moi(pdf(), p.with_file_name("tu_dien.txt"));
+        let mut m = Loi::moi(pdf(), p.with_file_name("tu_dien.txt"), || {});
         m.mo(&q).unwrap();
         assert_eq!(c(&m), ["Lương", "tháng"]);
         assert_eq!((m.tim("bimat").unwrap().1, m.tim("luong").unwrap().1), (1, 1));
@@ -1402,7 +1650,7 @@ mod kiem {
         let d = thu_muc("tiff");
         let p = d.join("Ba trang.tif");
         std::fs::write(&p, include_bytes!("../../qcf-image/tests/ba_trang_g4.tif")).unwrap();
-        let mut l = Loi::moi(pdf(), d.join("tu_dien.txt"));
+        let mut l = Loi::moi(pdf(), d.join("tu_dien.txt"), || {});
         l.mo(&p).unwrap();
         assert_eq!(l.trang.len(), 3);
         let den = |l: &Loi, i: usize| {
@@ -1526,5 +1774,204 @@ mod kiem {
         l.toi_trang(1);
         assert_eq!(l.trang_dang_xem(), 1);
         l.ve();
+    }
+
+    fn tep_chu(ten: &str, n: usize) -> PathBuf {
+        let mut t = pdf().moi();
+        for i in 0..n {
+            t.trang_moi(i, 595.0, 842.0).unwrap();
+            let s = format!("Phiếu số {i} kho nguyên liệu {}", if i % 7 == 3 { "LoĐặcBiệt LoĐặcBiệt" } else { "thường" });
+            t.them_chu(i, 72.0, 100.0, &s, &Kieu::default()).unwrap();
+        }
+        let p = thu_muc(ten).join("nhieu.pdf");
+        t.luu(&p, &[]).unwrap();
+        p
+    }
+    fn cho_xong(l: &mut Loi, xong: impl Fn(&Loi) -> bool) {
+        let het = Instant::now() + Duration::from_secs(20);
+        while !xong(l) {
+            assert!(Instant::now() < het, "luồng nền không làm xong");
+            l.nhan_nen();
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+
+    #[test]
+    fn ve_nen_ra_dung_hinh() {
+        let p = tep_chu("venen", 12);
+        let mut l = Loi::moi(pdf(), p.with_file_name("tu_dien.txt"), || {});
+        l.mo(&p).unwrap();
+        (l.vw, l.vh) = (500, 600);
+        l.vua_ngang();
+        let dung = |l: &Loi, i: usize| {
+            let k = l.khung(i);
+            let co = l.kho.iter().find(|k| k.ma == l.trang[i].ma && !k.cu);
+            co.is_some_and(|a| (a.w as i32, a.h as i32) == (k.2, k.3) && a.d == l.tl.as_ref().unwrap().ve_bgra(i, a.w, a.h).unwrap())
+        };
+        l.ve();
+        // Trang đang thấy và trang kế được vẽ sẵn, đúng từng điểm ảnh như vẽ trực tiếp
+        cho_xong(&mut l, |l| dung(l, 0) && dung(l, 1));
+        l.toi_trang(6);
+        l.ve();
+        cho_xong(&mut l, |l| dung(l, 6) && dung(l, 7));
+        assert!(!l.kho.iter().any(|k| k.ma == l.trang[0].ma), "ảnh trang ở xa phải được bỏ");
+        // Phóng to liên tục: luôn có hình, và cuối cùng là hình nét đúng cỡ
+        for _ in 0..6 {
+            // Phóng quanh dòng chữ để chữ luôn nằm trong khung nhìn
+            let m = l.hop_man(6, [72.0, 90.0, 200.0, 103.0]);
+            l.phong(l.zoom * 1.15, m[0] + 20, m[1]);
+            assert!(l.ve().chunks_exact(4).any(|p| p[0] < 80), "phóng to không được mất hình");
+        }
+        let i = l.trang_dang_xem();
+        cho_xong(&mut l, |l| dung(l, i));
+        // Sửa trang: hình cũ chỉ là tạm, sau đó phải là hình mới
+        l.che(i, [60.0, 80.0, 400.0, 110.0]).unwrap();
+        assert!(!dung(&l, i));
+        l.ve();
+        cho_xong(&mut l, |l| dung(l, i));
+        l.hoan_tac().unwrap();
+        l.ve();
+        cho_xong(&mut l, |l| dung(l, i));
+        // Ảnh nhỏ và khung soát
+        assert!(l.anh_nho(9, 84).is_none());
+        cho_xong(&mut l, |l| l.anh_nho(9, 84).is_some());
+        let ma = l.trang[i].ma;
+        l.nhan_kq(ma, kq(&[("nghi", true)]));
+        l.soat_ke();
+        assert!(l.anh_soat(260, 88).is_some());
+        cho_xong(&mut l, |l| l.anh_soat.is_some());
+        let (a, d) = l.anh_soat.clone().unwrap();
+        assert_eq!(d, l.tl.as_ref().unwrap().ve_vung(i, a.rong, a.cao, a.x, a.y, a.w, a.h).unwrap());
+        assert_eq!(l.anh_soat(260, 88).unwrap().2, d);
+    }
+
+    #[test]
+    fn sua_lien_tuc_khi_dang_ve() {
+        let p = tep_chu("duavanh", 8);
+        let mut l = Loi::moi(pdf(), p.with_file_name("tu_dien.txt"), || {});
+        l.mo(&p).unwrap();
+        (l.vw, l.vh) = (700, 900);
+        for n in 0..60 {
+            l.toi_trang(n % l.trang.len());
+            l.phong(0.6 + (n % 5) as f32 * 0.4, 100, 100);
+            l.ve();
+            for i in 0..l.trang.len() {
+                l.anh_nho(i, 60);
+            }
+            l.tim_nen("phieu", Some(n % l.trang.len()));
+            match n % 6 {
+                0 => drop(l.doi_cho(&[0], true).unwrap()),
+                1 => l.xoay(&[1], 1).unwrap(),
+                2 => drop(l.che(0, [60.0, 80.0, 200.0, 110.0]).unwrap()),
+                3 => l.xoa(&[2]).unwrap(),
+                4 => assert!(l.hoan_tac().unwrap()),
+                _ => l.mo(&p).unwrap(),
+            }
+            l.nhan_nen();
+        }
+        l.toi_trang(0);
+        l.ve();
+        cho_xong(&mut l, |l| l.kho.iter().any(|k| k.ma == l.trang[0].ma && !k.cu));
+        let k = l.kho.iter().find(|k| k.ma == l.trang[0].ma).unwrap();
+        assert_eq!(k.d, l.tl.as_ref().unwrap().ve_bgra(0, k.w, k.h).unwrap());
+    }
+
+    #[test]
+    fn tim_nen_dung_thu_tu() {
+        let p = tep_chu("timnen", 40);
+        let mut l = Loi::moi(pdf(), p.with_file_name("tu_dien.txt"), || {});
+        l.mo(&p).unwrap();
+        // Trang 3, 10, 17, 24, 31, 38 có hai chỗ mỗi trang
+        l.toi_trang(20);
+        l.tim_nen("lodacbiet", None);
+        let mut lan_dau = None;
+        while l.do_tim.is_some() {
+            l.nhan_nen();
+            if lan_dau.is_none() && !l.tim.is_empty() {
+                lan_dau = Some(l.tim[l.tim_vt].0);
+            }
+        }
+        assert_eq!(lan_dau, Some(24), "phải nhảy tới chỗ gần nhất phía sau trang đang xem");
+        assert_eq!(l.tim.iter().map(|t| t.0).collect::<Vec<_>>(), [3, 3, 10, 10, 17, 17, 24, 24, 31, 31, 38, 38]);
+        assert_eq!((l.so_tim(), l.tim[l.tim_vt].0), ((7, 12), 24));
+        assert_eq!(l.tim("lodacbiet").unwrap(), (8, 12));
+        for _ in 0..5 {
+            l.tim("lodacbiet").unwrap();
+        }
+        assert_eq!(l.so_tim(), (1, 12), "hết thì quay lại đầu");
+        // Sửa giữa lúc tìm: lượt tìm bị bỏ, tìm lại ra kết quả mới
+        l.tim_nen("phieu", Some(0));
+        l.xoa(&[3]).unwrap();
+        assert!(l.do_tim.is_none() && l.tim.is_empty());
+        assert_eq!(l.tim("lodacbiet").unwrap().1, 10);
+        assert_eq!(l.tim("khongco").unwrap(), (0, 0));
+    }
+
+    #[test]
+    fn hoan_tac_khong_giu_qua_nhieu_ram() {
+        let (mut l, _) = mo_mau("ram");
+        for _ in 0..14 {
+            l.xoay(&[0], 1).unwrap();
+        }
+        assert_eq!(l.hoan_tac.len(), SO_HOAN_TAC);
+        for b in &mut l.hoan_tac {
+            b.d.resize(RAM_HOAN_TAC / 4, 0);
+        }
+        l.ghi_nho().unwrap();
+        assert_eq!(l.hoan_tac.len(), 4, "ba bản lớn và bản nhỏ mới nhất");
+        for b in &mut l.hoan_tac {
+            b.d.resize(RAM_HOAN_TAC, 0);
+        }
+        l.ghi_nho().unwrap();
+        assert_eq!(l.hoan_tac.len(), HOAN_TAC_IT_NHAT);
+    }
+
+    #[test]
+    #[ignore = "đo thời gian cửa sổ phải chờ; cần QCF_DO=đường dẫn PDF"]
+    fn do_cho() {
+        let p = PathBuf::from(std::env::var("QCF_DO").unwrap());
+        let ms = |t: Instant| t.elapsed().as_secs_f64() * 1e3;
+        let mut l = Loi::moi(pdf(), thu_muc("do").join("tu_dien.txt"), || {});
+        let t = Instant::now();
+        l.mo(&p).unwrap();
+        println!("mo: {:.0} ms", ms(t));
+        (l.vw, l.vh) = (1900, 980);
+        l.vua_ngang();
+        let mut v = vec![];
+        // Đọc với tốc độ 60 ms mỗi nấc cuộn
+        for _ in 0..120 {
+            l.cy += 100;
+            l.chan_cuon();
+            l.nhan_nen();
+            let t = Instant::now();
+            l.ve();
+            v.push(ms(t));
+            std::thread::sleep(Duration::from_millis(30));
+        }
+        let in_ra = |ten: &str, v: &mut Vec<f64>| {
+            v.sort_by(f64::total_cmp);
+            println!("{ten}: giua {:.1} ms, p95 {:.1} ms, lau nhat {:.1} ms, tren 50 ms: {}", v[v.len() / 2], v[v.len() * 95 / 100], v[v.len() - 1], v.iter().filter(|x| **x > 50.0).count());
+        };
+        in_ra("cuon", &mut v);
+        v.clear();
+        for n in 0..16 {
+            l.phong(l.zoom * if n < 8 { 1.15 } else { 1.0 / 1.15 }, 900, 500);
+            l.nhan_nen();
+            let t = Instant::now();
+            l.ve();
+            v.push(ms(t));
+            std::thread::sleep(Duration::from_millis(30));
+        }
+        in_ra("phong", &mut v);
+        let t = Instant::now();
+        l.tim_nen("khongcochunay", None);
+        let mut lau = ms(t);
+        while l.do_tim.is_some() {
+            let t = Instant::now();
+            l.nhan_nen();
+            lau = lau.max(ms(t));
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        println!("tim: xong sau {:.0} ms, moi lan cua so cho lau nhat {lau:.1} ms", ms(t));
     }
 }
