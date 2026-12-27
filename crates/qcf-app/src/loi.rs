@@ -698,9 +698,10 @@ impl Loi {
         let (vw, vh) = (self.vw.max(1), self.vh.max(1));
         let mut a = std::mem::take(&mut self.dem);
         a.clear();
-        a.resize((vw * vh * 4) as usize, 160);
+        a.resize((vw * vh * 4) as usize, 255);
+        // Nền xám xanh nhạt quanh trang
         for p in a.chunks_exact_mut(4) {
-            p[3] = 255;
+            p[..3].copy_from_slice(&[236, 229, 222]);
         }
         if self.tl.is_none() {
             self.dem = a;
@@ -733,6 +734,11 @@ impl Loi {
             }
         }
         let mut b = Buc { a: &mut a, w: vw, h: vh };
+        for &i in &hien {
+            let k = self.khung(i);
+            let (x, y) = (k.0 - self.cx, k.1 - self.cy);
+            b.vien([x - 1, y - 1, x + k.2 + 1, y + k.3 + 1], [214, 203, 192], 1);
+        }
         for &i in &hien {
             if let Some(k) = self.trang[i].kq.as_ref().filter(|_| self.trang[i].ocr) {
                 for w in &k.tu {
@@ -1352,9 +1358,10 @@ impl Loi {
         let t = &self.trang[i];
         let mut ra: Vec<(usize, Hop)> = vec![];
         for w in t.kq.as_ref().or(t.an.as_ref()).map_or(&[][..], |k| &k.tu) {
-            let giua = (w.hop[1] + w.hop[3]) / 2.0;
-            // Kéo ngang qua dòng thường gần như không có chiều cao: chỉ cần khung chạm phần giữa của dòng
-            let cao = (w.hop[3] - w.hop[1]) * 0.3;
+            let (giua, cao) = ((w.hop[1] + w.hop[3]) / 2.0, w.hop[3] - w.hop[1]);
+            // Kéo ngang qua một dòng gần như không có chiều cao: chạm vào chữ là được. Khung cao thì phải lấn hẳn vào
+            // dòng, để không tô nhầm dòng kề bên
+            let cao = if h[3] - h[1] < cao * 0.8 { cao * 0.6 } else { cao * 0.25 };
             if w.c.is_empty() || h[0] > w.hop[2] || h[2] < w.hop[0] || h[1] > giua + cao || h[3] < giua - cao {
                 continue;
             }
@@ -1378,8 +1385,20 @@ impl Loi {
         Ok(())
     }
 
-    pub fn keo_ve(&mut self, x: f32, y: f32, deu: bool) {
+    /// Điểm (x, y) của khung nhìn thành tọa độ trên trang `i`, kéo ra ngoài thì lấy ở mép trang.
+    pub fn diem_trong(&self, i: usize, x: i32, y: i32) -> (f32, f32) {
+        let k = self.khung(i);
+        (((x + self.cx - k.0) as f32 / self.zoom).clamp(0.0, self.trang[i].rong), ((y + self.cy - k.1) as f32 / self.zoom).clamp(0.0, self.trang[i].cao))
+    }
+
+    pub fn dang_ve(&self) -> bool {
+        self.net.is_some()
+    }
+
+    /// Kéo tới điểm (x, y) của khung nhìn.
+    pub fn keo_ve(&mut self, x: i32, y: i32, deu: bool) {
         let Some((i, dau, mut n)) = self.net.take() else { return };
+        let (x, y) = self.diem_trong(i, x, y);
         if let Hinh::But(p) = &mut n.hinh {
             if p.last().is_none_or(|c| (c.0 - x).hypot(c.1 - y) > 0.4) {
                 p.push((x, y));
@@ -2099,8 +2118,11 @@ pub(crate) mod kiem {
     fn keo_chuot(l: &mut Loi, c: CheDo, a: (f32, f32), b: (f32, f32)) -> bool {
         l.che_do = c;
         l.bat_ve(0, a.0, a.1).unwrap();
-        l.keo_ve((a.0 + b.0) / 2.0, (a.1 + b.1) / 2.0, false);
-        l.keo_ve(b.0, b.1, false);
+        // Phóng to để tọa độ màn hình khớp tọa độ trang
+        (l.zoom, l.cx, l.cy) = (1.0, 0, 0);
+        let k = l.khung(0);
+        l.keo_ve(((a.0 + b.0) / 2.0) as i32 + k.0, ((a.1 + b.1) / 2.0) as i32 + k.1, false);
+        l.keo_ve(b.0 as i32 + k.0, b.1 as i32 + k.1, false);
         l.xong_ve().unwrap()
     }
 

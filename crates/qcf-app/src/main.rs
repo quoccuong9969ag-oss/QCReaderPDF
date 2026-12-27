@@ -11,6 +11,8 @@ mod viec_phu;
 
 #[cfg(windows)]
 mod cua_so;
+#[cfg(windows)]
+mod nut;
 
 #[cfg(windows)]
 fn main() {
