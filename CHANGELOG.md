@@ -1,5 +1,17 @@
 # Thay đổi
 
+## 1.6.0 - 2026-12-28
+- Giao diện mới dạng ribbon, vẫn là Win32 thuần: 5 tab Tệp, Trang chủ, Chỉnh sửa, Xem và trang, OCR và công cụ. Thu gọn được bằng Ctrl+F1.
+- Thêm chế độ sáng và tối, app nhớ lựa chọn. Trang PDF giữ nguyên màu.
+- Mở nhiều file cùng lúc, mỗi file một tab. OCR vẫn chạy khi chuyển sang tab khác. Kết quả so sánh hai file mở ở tab mới.
+- Thêm Xử lý hàng loạt: chọn nhiều file, app OCR lần lượt và lưu từng file thành PDF mới có đuôi _ocr. Không ghi đè file nào.
+- Thêm Xoay cách xem: xoay trang trên màn hình, file không đổi.
+- Thêm Xem dạng chữ (Ctrl+6): đọc và chép chữ của cả tài liệu.
+- Sửa: ô sửa một dòng che mất đầu dòng khi dòng dài; giờ ô tự xuống dòng và cao thêm.
+- Sửa: bấm Esc khi đang kéo nét vẽ làm chuột không bấm được nút nào.
+- Sửa: thoáng hiện vệt màu khi chuyển giữa Highlight và Vẽ.
+- Phần đọc chữ OCR không đổi.
+
 ## 1.5.0 - 2026-12-27
 - Giao diện mới, vẫn là Win32 thuần: mỗi nút và mỗi mục menu có biểu tượng, nút có chú thích và phím tắt khi rê chuột. Phóng to, thu nhỏ và số trang nằm ở thanh dưới. Cửa sổ hẹp thì nút chỉ còn biểu tượng.
 - Khi sửa hoặc thêm chữ, đổi được font (font có tiếng Việt đang cài trên máy), cỡ, đậm, nghiêng, màu. Font được nhúng vào file nên máy khác mở vẫn đúng.

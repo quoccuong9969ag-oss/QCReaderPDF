@@ -5,8 +5,18 @@ MỞ APP
 Giải nén cả thư mục rồi bấm đúp QCReaderPDF.exe. Không cần cài đặt.
 Không tách riêng file .exe ra khỏi thư mục: app cần các file nằm cạnh nó.
 
+GIAO DIỆN
+Các nút nằm trong 5 tab: Tệp, Trang chủ, Chỉnh sửa, Xem và trang, OCR và công cụ.
+Rê chuột lên nút để xem giải thích. Ctrl+F1 để thu gọn hàng nút, bấm lại để hiện.
+Nút mặt trời/mặt trăng ở góc trên đổi giao diện sáng hoặc tối. Trang PDF giữ nguyên màu.
+
+MỞ NHIỀU FILE
+Mỗi file nằm ở một tab. Mở thêm bằng nút + cạnh tab, Ctrl+O (chọn được nhiều file) hoặc kéo file vào cửa sổ.
+Ctrl+Tab chuyển tab, Ctrl+W đóng tab. Dấu * trước tên là file có thay đổi chưa lưu.
+Đang OCR một file vẫn chuyển sang đọc file khác được.
+
 ĐỌC CHỮ BẢN QUÉT
-1. Bấm Mở (Ctrl+O), hoặc kéo file PDF, ảnh quét vào cửa sổ.
+1. Mở file (Ctrl+O), hoặc kéo file PDF, ảnh quét vào cửa sổ.
 2. Bấm OCR. Bấm Esc nếu muốn dừng.
 3. Soát các chỗ được đánh dấu:
    - Tô vàng: chữ chưa chắc.
@@ -19,20 +29,31 @@ Không tách riêng file .exe ra khỏi thư mục: app cần các file nằm c�
 Trang quét ngược hoặc nằm ngang được xoay lại khi OCR, app báo số trang đã xoay ở thanh trạng thái.
 Ảnh TIFF nhiều trang được mở đủ mọi trang.
 
+XỬ LÝ HÀNG LOẠT
+1. Ở tab OCR và công cụ, bấm Xử lý hàng loạt, rồi Thêm file.
+2. Bấm Nơi lưu nếu muốn lưu vào thư mục khác. Không chọn thì lưu cạnh file gốc.
+3. Bấm Bắt đầu. Mỗi file thành một PDF mới có đuôi _ocr, không ghi đè file nào.
+File đã có chữ, file hỏng, file có mật khẩu được ghi rõ trong danh sách và không được lưu.
+Bấm đúp vào file đã xong để mở. Vẫn phải soát: danh sách ghi số chỗ cần soát của từng file.
+
+XOAY CÁCH XEM VÀ XEM DẠNG CHỮ
+Cả hai ở tab Xem và trang. Xoay cách xem chỉ xoay trên màn hình, file không đổi; muốn xoay hẳn thì dùng Xoay trái, Xoay phải.
+Xem dạng chữ (Ctrl+6) hiện chữ của cả tài liệu để đọc và chép. Trang quét phải OCR trước. Bấm Esc để về trang.
+
 FILE CÓ MẬT KHẨU
 App hỏi mật khẩu khi mở. File lưu ra từ app KHÔNG còn mật khẩu, cẩn thận khi gửi đi.
 
 FILE PDF HỎNG
-Mở như bình thường, app tự thử sửa. Nếu mở được mà thiếu trang hoặc hiện sai, bấm Công cụ,
-chọn Sửa file PDF hỏng rồi chọn file đó. Bấm Lưu để có file mới, file gốc giữ nguyên.
+Mở như bình thường, app tự thử sửa. Nếu mở được mà thiếu trang hoặc hiện sai, vào tab OCR và công cụ,
+bấm Sửa file hỏng rồi chọn file đó. Bấm Lưu để có file mới, file gốc giữ nguyên.
 App báo phần bị mất, nhưng không phát hiện được mọi chỗ hỏng trong ảnh. Hãy xem lại từng trang.
 
 SỬA PDF
-Bấm Sửa rồi chọn kiểu sửa, sau đó bấm vào chỗ cần sửa trên trang.
+Vào tab Chỉnh sửa, chọn kiểu sửa, sau đó bấm vào chỗ cần sửa trên trang.
 Trên bản quét, app chỉ che từ bị đổi và viết từ mới lên trên; các từ khác giữ nguyên ảnh quét.
 Ảnh gốc vẫn nằm bên dưới lớp che.
-Vì vậy KHÔNG dùng "Che một vùng" để giấu thông tin mật.
-Muốn giấu thông tin mật, chọn "Xóa hẳn một vùng" rồi kéo chuột quanh chỗ cần xóa, sau đó bấm Lưu:
+Vì vậy KHÔNG dùng "Che vùng" để giấu thông tin mật.
+Muốn giấu thông tin mật, chọn "Xóa hẳn vùng" rồi kéo chuột quanh chỗ cần xóa, sau đó bấm Lưu:
 - Vùng đó thành màu đen, ảnh và chữ bên dưới bị xóa khỏi file mới. Cả trang đó trở thành ảnh nên file nặng hơn.
 - File gốc vẫn còn thông tin. Chỉ gửi đi file mới.
 - Chữ ký số, mục lục, file đính kèm của tài liệu cũng bị bỏ khỏi file mới.
@@ -40,47 +61,49 @@ Muốn giấu thông tin mật, chọn "Xóa hẳn một vùng" rồi kéo chu�
 Ctrl+Z để hoàn tác, tối đa 10 bước sửa và 100 nét vẽ.
 
 ĐỔI FONT, CỠ, MÀU CHỮ
-1. Bấm Sửa, chọn Sửa một dòng hoặc Sửa cả đoạn, rồi bấm vào chữ. Muốn viết thêm thì bấm Thêm chữ.
+1. Ở tab Chỉnh sửa, chọn Sửa một dòng hoặc Sửa cả đoạn, rồi bấm vào chữ. Muốn viết thêm thì bấm Thêm chữ.
 2. Chọn font, cỡ, đậm (B), nghiêng (I), màu ở thanh vừa hiện ra.
 3. Enter để ghi (sửa cả đoạn thì Ctrl+Enter), Esc để thôi.
 Kiểu chữ áp dụng cho cả dòng hoặc cả đoạn. Trên bản quét phải OCR trước, và soát hết từ được tô màu trong dòng đó.
 
 HIGHLIGHT VÀ VẼ
 Bấm Highlight, chọn màu rồi kéo chuột qua chữ. Trang quét chưa OCR thì app tô đúng khung vừa kéo.
-Bấm Vẽ để dùng bút, đường thẳng, mũi tên, khung, elip. Giữ Shift để vẽ thẳng, vuông hoặc tròn.
+Bút, đường thẳng, mũi tên, khung, elip nằm ở tab Chỉnh sửa. Giữ Shift để vẽ thẳng, vuông hoặc tròn.
 Tẩy xóa được nét vẽ và highlight, kể cả trong file đã lưu. Bấm Xong hoặc Esc khi vẽ xong.
 Nên OCR trước rồi mới vẽ hoặc highlight, để nét vẽ không che mất chữ cần đọc.
 Nét vẽ và highlight nằm hẳn trong trang, người nhận file nhìn thấy. KHÔNG dùng để giấu thông tin mật.
 
 QUẢN LÝ TRANG
-Bấm F4 để hiện cột ảnh trang, chọn một hoặc nhiều trang (giữ Ctrl hoặc Shift), rồi bấm Trang.
+Bấm F4 để hiện cột ảnh trang, chọn một hoặc nhiều trang (giữ Ctrl hoặc Shift),
+rồi dùng các nút ở tab Xem và trang.
 
 XUẤT FILE VÀ KIỂM COA
-Bấm Xuất:
+Ở tab OCR và công cụ:
 - Excel, Word, TXT: chỗ chưa soát được tô vàng trong Excel và Word.
-- Trích thông tin lô: tên hàng, số lô, ngày, nhà sản xuất ra một dòng Excel. Phải xác nhận từng trường.
-- So kết quả với giới hạn: báo dòng nằm ngoài giới hạn. Dòng nào app không chắc sẽ ghi "Tự xem".
+- Thông tin lô: tên hàng, số lô, ngày, nhà sản xuất ra một dòng Excel. Phải xác nhận từng trường.
+- So với giới hạn: báo dòng nằm ngoài giới hạn. Dòng nào app không chắc sẽ ghi "Tự xem".
 
 TÌM TRONG NHIỀU FILE
-Bấm Công cụ, chọn Tìm trong nhiều file, chọn thư mục, gõ chữ cần tìm rồi bấm Tìm.
+Ở tab OCR và công cụ, bấm Tìm trong nhiều file, chọn thư mục, gõ chữ cần tìm rồi bấm Tìm.
 Bấm đúp vào một dòng kết quả để mở đúng trang đó.
 Trang quét chưa OCR thì không tìm được. App liệt kê các file này ở cuối; OCR rồi lưu lại là tìm được.
 
 SO SÁNH HAI FILE PDF
-Mở bản thứ nhất, bấm Công cụ, chọn So sánh với file khác, rồi chọn bản thứ hai.
+Mở bản thứ nhất, vào tab OCR và công cụ, bấm So sánh hai file, rồi chọn bản thứ hai.
 App tạo một PDF mới: đầu file là danh sách chỗ khác, sau đó là hai bản đặt cạnh nhau có tô màu.
 Trang đã có chữ được so theo chữ, trang quét chưa OCR được so theo hình.
 Kết quả chỉ tương đối: có thể sót hoặc báo thừa, nhất là với bản quét. Hãy đối chiếu lại với bản gốc.
 
 TỪ ĐIỂN RIÊNG
-Bấm chuột phải vào trang, chọn Từ điển riêng. Mỗi dòng một tên nguyên liệu hoặc nhà cung cấp.
+Ở tab OCR và công cụ, bấm Từ điển riêng. Mỗi dòng một tên nguyên liệu hoặc nhà cung cấp.
 Từ điển lưu trong %APPDATA%\QCReaderPDF, mỗi người dùng Windows một bản.
 App chỉ gợi ý theo từ điển, không tự sửa.
 
 PHÍM TẮT
 Ctrl+O mở, Ctrl+S lưu, Ctrl+F tìm, F3 kết quả kế tiếp, Ctrl+Z hoàn tác,
 Alt+H highlight, Alt+V vẽ, F8 chỗ cần soát kế tiếp, F4 cột ảnh trang, F9 khung soát,
-Ctrl+lăn chuột để phóng to, Ctrl+0 vừa bề ngang.
+Ctrl+lăn chuột để phóng to, Ctrl+0 vừa bề ngang, Ctrl+6 xem dạng chữ,
+Ctrl+Tab chuyển tab, Ctrl+W đóng tab, Ctrl+F1 thu gọn hàng nút.
 
 LƯU Ý
 - Nên quét từ 300 dpi. Dưới 200 dpi app dễ đọc mất dấu chấm thập phân.

@@ -4,6 +4,16 @@
 > chỉ cài đặt trên máy bản final". Không còn điểm dừng giữa các giai đoạn.
 > Bản lưu bền: `/mnt/project-files/qcfinereader/` (sao_luu, goi_goc, mau).
 
+## v1.6.0: ribbon, sáng/tối, nhiều tab, xử lý hàng loạt (28/12/2026)
+
+Cường gửi ảnh ribbon mẫu, chọn thêm "Mở nhiều file bằng tab, Xử lý hàng loạt, rotate view, text viewer". Bản mẫu 1 bị góp ý còn cao và trống bên phải; bản mẫu 2 được "ok duyệt".
+
+- `ruy.rs`: ribbon và thanh tiêu đề tự vẽ. `tep.rs`: mỗi tab giữ một `Loi` riêng; kết quả OCR về đúng tab nhờ số của tài liệu. `hang.rs`: khung hàng loạt và xem dạng chữ. Một luồng OCR dùng chung, nên hàng loạt và OCR từng file không chạy cùng lúc.
+- Xoay cách xem chỉ đổi phép chiếu lúc vẽ. Bấm sửa chữ thì trang về chiều gốc; vẽ và highlight dùng được khi đang xoay.
+- Thử: `cargo test` của qcf-pdf và qcf-app đạt. Trên Wine đã bấm: 14 tab, chuyển và đóng tab, đóng khi chưa lưu, hàng loạt có file hỏng, file có mật khẩu và file đã có chữ, thoát khi đang chạy hàng loạt, so sánh ra tab mới, cả hai chế độ màu. File gốc không đổi (so md5).
+- Hoàn tác hết thì app vẫn coi file là chưa lưu và vẫn hỏi khi đóng.
+- Chưa thử: kéo thả nhiều file một lúc, và toàn bộ bản này trên Windows thật (thanh cuộn, menu, ô chọn màu tối chỉ thấy đúng ở đó).
+
 ## v1.5.0: giao diện có biểu tượng, đổi kiểu chữ, vẽ và highlight (27/12/2026)
 
 - Giao diện: nút và biểu tượng tự vẽ bằng mã (`hinh.rs`, `nut.rs`), không thêm thư viện, không kèm ảnh. File exe tăng từ 8,25 lên 8,43 MB.
