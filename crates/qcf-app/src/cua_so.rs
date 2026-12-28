@@ -80,7 +80,7 @@ const V_BUT: usize = 111; // ..116
 const SANG_TOI: usize = 117;
 const R_KE: usize = 118;
 const R_GAP: usize = 119;
-const R_TAB: usize = 170; // ..178
+const R_TAB: usize = 170; // ..174
 const CS_THU: usize = 180;
 const CS_PHONG: usize = 181;
 const CS_DONG: usize = 182;
@@ -625,8 +625,8 @@ impl App {
         hien(self.ruy, nhom > 0);
         let co_thanh = self.loai_thanh() != Thanh::An;
         hien(self.thanh, co_thanh);
-        dat(self.thanh, 0, y + nhom, r, p(42));
-        let (tren, day) = (y + nhom + if co_thanh { p(42) } else { 0 }, c - p(28));
+        dat(self.thanh, 0, y + nhom, r, p(thanh::CAO_THANH));
+        let (tren, day) = (y + nhom + if co_thanh { p(thanh::CAO_THANH) } else { 0 }, c - p(28));
         // Ô gõ chữ nằm trong khung do cửa sổ cha vẽ
         let dat_o = |h: HWND, x: i32, y: i32, w: i32, c: i32| dat(h, x + p(8), y + (c - p(17)) / 2, w - p(16), p(17));
         let (rp, rs) = (p(3 * 28 + 48), p(110));
@@ -1810,7 +1810,7 @@ fn phim(m: &MSG) -> bool {
     if m.message == WM_SYSKEYDOWN {
         // Alt + chữ cái: lệnh hay dùng, hoặc mở tab
         let id = match k as u8 {
-            b'M' => MO, b'L' => LUU, b'O' => OCR, b'H' => TO_SANG, b'V' => VE, b'F' => R_TAB, b'S' => R_TAB + 2, b'T' => R_TAB + 4, b'X' => R_TAB + 6, b'C' => R_TAB + 7,
+            b'M' => MO, b'L' => LUU, b'O' => OCR, b'H' => TO_SANG, b'V' => VE, b'F' => R_TAB, b'S' => R_TAB + 2, b'T' => R_TAB + 3, b'X' | b'C' => R_TAB + 4,
             _ => return false,
         };
         lenh(id);

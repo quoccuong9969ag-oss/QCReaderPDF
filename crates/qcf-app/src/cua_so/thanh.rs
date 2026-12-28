@@ -1,5 +1,8 @@
 //! Thanh thứ hai, chỉ hiện khi đang sửa chữ, tô sáng hoặc vẽ: chọn font, cỡ, màu, công cụ vẽ.
 use super::*;
+
+/// Chiều cao của thanh ở 96 dpi.
+pub(super) const CAO_THANH: i32 = 38;
 use qcf_pdf::{cat_font, sua::{DoiKieu, Kieu}};
 
 #[derive(Clone, Copy, PartialEq)]
@@ -196,7 +199,7 @@ impl App {
         let loai = self.loai_thanh();
         let p = |n| self.px(n);
         let k = &self.k;
-        let cao = p(42);
+        let cao = p(CAO_THANH);
         let mut x = p(10);
         // Dời nút khi thanh đang ngừng vẽ, không thì ô màu lướt qua chỗ cũ thành vệt
         sap_yen(self.thanh, || {
@@ -215,7 +218,7 @@ impl App {
         dat(k.dam.0, chu, p(30), p(30), p(2));
         dat(k.nghieng.0, chu, p(30), p(30), p(12));
         for (i, h) in k.but.iter().enumerate() {
-            dat(*h, ve && (self.r.thu || self.r.dang != TAB_CHU_THICH), p(32), p(30), if i == 4 { p(10) } else if i == 5 { p(14) } else { p(2) });
+            dat(*h, ve && (self.r.thu || self.r.dang != TAB_VE), p(32), p(30), if i == 4 { p(10) } else if i == 5 { p(14) } else { p(2) });
         }
         dat(k.day.0, ve, p(76), p(320), p(12));
         for (i, h) in k.mau.iter().enumerate() {

@@ -132,11 +132,11 @@ pub unsafe fn ve(d: &DRAWITEMSTRUCT, nen: Mau, dpi: i32, font: HFONT, font_dam: 
             let lon = n.dang == Dang::Lon && !n.gon;
             let co = if n.dang == Dang::Nho { 18.0 * k } else { 25.0 * k };
             if let Some(i) = n.hinh {
-                b.bieu_tuong(i, ((fw - co) / 2.0).round(), if lon { 5.0 * k } else { (fh - co) / 2.0 }.round(), co, mo);
+                b.bieu_tuong(i, ((fw - co) / 2.0).round(), if lon { 3.0 * k } else { (fh - co) / 2.0 }.round(), co, mo);
             }
             co_chu = lon;
             can = DT_CENTER;
-            khung.top = (34.0 * k) as i32;
+            khung.top = (30.0 * k) as i32;
         }
         Dang::Tab => {
             if n.bat {

@@ -6,10 +6,10 @@ use crate::nut::{mau_gdi, BieuTuong};
 use windows_sys::Win32::{Foundation::{FARPROC, HMODULE}, System::LibraryLoader::{GetProcAddress, LoadLibraryW}};
 
 /// Chiều cao từng hàng ở 96 dpi.
-pub(super) const CAO_TIEU_DE: i32 = 40;
-pub(super) const CAO_TAB: i32 = 32;
-const CAO_NHOM: i32 = 78;
-const CAO_NHOM_GON: i32 = 42;
+pub(super) const CAO_TIEU_DE: i32 = 34;
+pub(super) const CAO_TAB: i32 = 27;
+const CAO_NHOM: i32 = 66;
+const CAO_NHOM_GON: i32 = 38;
 
 /// Lệnh, chữ trên nút, biểu tượng, chú thích.
 type Lenh = (usize, &'static str, BieuTuong, &'static str);
@@ -59,20 +59,16 @@ const LENH: &[Lenh] = &[
 ];
 
 /// Tab và các nhóm lệnh của nó. Tab đầu là menu Tệp nên không có nhóm.
-pub(super) const TAB: [(&str, &[&[usize]]); 9] = [
+pub(super) const TAB: [(&str, &[&[usize]]); 5] = [
     ("Tệp", &[]),
-    ("Trang chủ", &[&[XEM, CHEP], &[VUA_NGANG, PHONG_TO, THU_NHO], &[SUA_DONG, THEM_CHU, TO_SANG], &[OCR, KHUNG]]),
-    ("Sửa", &[&[XEM], &[SUA_DONG, SUA_DOAN, THEM_CHU, THEM_ANH], &[CHE, XOA_VUNG]]),
-    ("Chú thích", &[&[XEM], &[TO_SANG], &[V_BUT, V_BUT + 1, V_BUT + 2, V_BUT + 3, V_BUT + 4], &[V_BUT + 5]]),
-    ("Trang", &[&[COT], &[GHEP, TACH], &[XOAY_T, XOAY_P], &[LEN, XUONG], &[XOA]]),
-    ("OCR", &[&[OCR, OCR_LAI], &[KHUNG, R_KE], &[TU_DIEN]]),
-    ("Xuất", &[&[X_EXCEL, X_WORD, X_TXT], &[X_LO, X_KIEM]]),
-    ("Công cụ", &[&[TIM_NHIEU, SO_SANH], &[SUA_HONG], &[TU_DIEN, GIOI_THIEU]]),
-    ("Xem", &[&[XEM], &[VUA_NGANG, PHONG_TO, THU_NHO], &[COT, KHUNG], &[SANG_TOI]]),
+    ("Trang chủ", &[&[XEM, CHEP], &[VUA_NGANG, PHONG_TO, THU_NHO], &[COT, KHUNG], &[SUA_DONG, THEM_CHU, THEM_ANH], &[TO_SANG, V_BUT], &[OCR, R_KE], &[X_EXCEL, X_WORD]]),
+    ("Chỉnh sửa", &[&[XEM], &[SUA_DONG, SUA_DOAN, THEM_CHU, THEM_ANH], &[CHE, XOA_VUNG], &[TO_SANG], &[V_BUT, V_BUT + 1, V_BUT + 2, V_BUT + 3, V_BUT + 4], &[V_BUT + 5]]),
+    ("Xem và trang", &[&[XEM], &[VUA_NGANG, PHONG_TO, THU_NHO], &[COT, KHUNG], &[GHEP, TACH], &[XOAY_T, XOAY_P], &[LEN, XUONG], &[XOA], &[SANG_TOI]]),
+    ("OCR và công cụ", &[&[OCR, OCR_LAI], &[KHUNG, R_KE, TU_DIEN], &[X_EXCEL, X_WORD, X_TXT], &[X_LO, X_KIEM], &[TIM_NHIEU, SO_SANH, SUA_HONG], &[GIOI_THIEU]]),
 ];
 
 /// Tab có các nút vẽ.
-pub(super) const TAB_CHU_THICH: usize = 3;
+pub(super) const TAB_VE: usize = 2;
 
 /// Các phần của ribbon.
 pub(super) struct Ruy {
@@ -250,7 +246,7 @@ impl App {
         let cao = p(CAO_TIEU_DE);
         let mut x = p(40);
         for h in &self.r.nhanh[..3] {
-            dat(*h, x, p(5), p(32), p(30));
+            dat(*h, x, p(3), p(32), p(28));
             x += p(34);
         }
         let mut xp = r;
@@ -259,13 +255,13 @@ impl App {
             dat(*h, xp, 1, p(46), cao - 1);
         }
         xp -= p(40);
-        dat(self.r.nhanh[3], xp, p(5), p(32), p(30));
+        dat(self.r.nhanh[3], xp, p(3), p(32), p(28));
         // Ô tìm ở giữa cửa sổ; hẹp thì nhường chỗ cho tên file
         let trai = x + p(130);
         let rt = (r * 27 / 100).clamp(p(180), p(370)).min(xp - p(12) - trai);
         let t = ((r - rt) / 2).max(trai).min(xp - p(12) - rt);
-        let o_tim = RECT { left: t, top: p(5), right: t + rt, bottom: p(35) };
-        dat(self.tim, t + p(32), p(12), rt - p(40), p(17));
+        let o_tim = RECT { left: t, top: p(4), right: t + rt, bottom: p(30) };
+        dat(self.tim, t + p(32), p(9), rt - p(40), p(17));
         let ten = RECT { left: x + p(10), top: 0, right: t - p(12), bottom: cao };
         // Hàng tab: chỗ cho mỗi tab đủ để chữ đậm không đẩy tab khác
         let mut x = p(4);
@@ -274,7 +270,7 @@ impl App {
             dat(*h, x, cao, w, p(CAO_TAB));
             x += w;
         }
-        dat(self.r.gap, r - p(38), cao + p(2), p(30), p(28));
+        dat(self.r.gap, r - p(38), cao + p(1), p(30), p(24));
         // Mọi tab cùng một chiều cao, để đổi tab không làm trang nhảy
         let rong = |g: &[&[usize]]| g.iter().map(|n| n.iter().map(|id| self.rong_nut(self.vt_lenh(*id)) + p(2)).sum::<i32>() + p(13)).sum::<i32>();
         let gon = TAB.iter().map(|(_, g)| rong(g)).max().unwrap_or(0) + p(6) > r;
@@ -293,20 +289,26 @@ impl App {
         sap_yen(self.ruy, || {
             let p = |n| self.px(n);
             let c = self.cao_nhom();
+            // Còn chỗ trống bên phải thì giãn đều các nút ra cho kín, nhưng không quá thưa
+            let rong = |i: usize| if self.gon { p(38) } else { self.rong_nut(i) };
+            let g = TAB[self.r.dang].1;
+            let can: i32 = g.iter().map(|n| n.iter().map(|id| rong(self.vt_lenh(*id)) + p(2)).sum::<i32>()).sum::<i32>() + p(13) * (g.len() as i32 - 1).max(0);
+            let gian = ((vung(self.chinh).0 - p(10)) as f32 / can.max(1) as f32).clamp(1.0, 2.0);
+            let k = |v: i32| (v as f32 * gian) as i32;
             let mut x = p(6);
             let mut co = vec![false; LENH.len()];
-            for (n, g) in TAB[self.r.dang].1.iter().enumerate() {
+            for (n, g) in g.iter().enumerate() {
                 if n > 0 {
-                    vach.push(x + p(5));
-                    x += p(13);
+                    vach.push(x + k(p(12)) / 2 - p(1));
+                    x += k(p(13));
                 }
                 for id in *g {
                     let i = self.vt_lenh(*id);
-                    let (h, w) = (self.r.nut[i], if self.gon { p(38) } else { self.rong_nut(i) });
+                    let (h, w) = (self.r.nut[i], k(rong(i)));
                     crate::nut::thu_gon(h, self.gon);
-                    unsafe { SetWindowPos(h, null_mut(), x, p(2), w, c - p(6), SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOCOPYBITS) };
+                    unsafe { SetWindowPos(h, null_mut(), x, p(1), w, c - p(4), SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOCOPYBITS) };
                     co[i] = true;
-                    x += w + p(2);
+                    x += w + k(p(2));
                 }
             }
             for (h, co) in self.r.nut.iter().zip(co) {
@@ -328,7 +330,7 @@ impl App {
         } else if i != self.r.dang {
             self.r.dang = i;
             self.xep_nhom();
-            // Các nút vẽ nằm ở tab Chú thích; sang tab khác thì hiện trên thanh thứ hai
+            // Các nút vẽ nằm ở tab Chỉnh sửa; sang tab khác thì hiện trên thanh thứ hai
             self.xep_thanh(vung(self.chinh).0);
         }
     }
@@ -475,7 +477,7 @@ impl App {
         let m = mau();
         // Windows bỏ viền trên khi app tự vẽ tiêu đề
         to_o(dc, RECT { left: 0, top: 0, right: r, bottom: 1 }, m.vien);
-        DrawIconEx(dc, p(11), p(10), GetClassLongPtrW(self.chinh, GCLP_HICON) as HICON, p(20), p(20), 0, null_mut(), DI_NORMAL);
+        DrawIconEx(dc, p(11), p(7), GetClassLongPtrW(self.chinh, GCLP_HICON) as HICON, p(20), p(20), 0, null_mut(), DI_NORMAL);
         let ten = doc_chu(self.chinh);
         let mut o = self.r.ten;
         let cu = SelectObject(dc, self.font);
@@ -486,7 +488,7 @@ impl App {
         let t = &self.o_tim;
         let mut b = hinh::Bang::moi(t.right - t.left, t.bottom - t.top, m.nen);
         b.khung([0.5, 0.5, b.w as f32 - 0.5, b.h as f32 - 0.5], p(4) as f32, Some(m.o), Some((if GetFocus() == self.tim { m.nhan } else { m.vien_o }, self.dpi as f32 / 96.0)));
-        b.bieu_tuong(hinh::KINH, p(9) as f32, p(6) as f32, p(18) as f32, false);
+        b.bieu_tuong(hinh::KINH, p(9) as f32, p(4) as f32, p(18) as f32, false);
         crate::nut::dan_bang(dc, t.left, t.top, &b);
     }
 
@@ -541,7 +543,7 @@ pub(super) unsafe extern "system" fn tt_ruy(h: HWND, m: u32, wp: WPARAM, lp: LPA
             FillRect(dc, &RECT { left: 0, top: 0, right: r, bottom: c - 1 }, a.co_nen);
             FillRect(dc, &RECT { left: 0, top: c - 1, right: r, bottom: c }, a.co_vien);
             for v in &a.r.vach {
-                FillRect(dc, &RECT { left: *v, top: a.px(5), right: v + 1, bottom: c - a.px(8) }, a.co_vien);
+                FillRect(dc, &RECT { left: *v, top: a.px(5), right: v + 1, bottom: c - a.px(6) }, a.co_vien);
             }
             EndPaint(h, &p);
             0
