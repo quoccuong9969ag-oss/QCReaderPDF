@@ -216,6 +216,12 @@ pub const GHEP: B = &[Net(X, K(3.0, 3.0, 14.0, 16.0, 1.5)), Net(X, N(&[(9.5, 18.
 pub const TACH: B = &[Net(X, K(3.0, 3.0, 12.0, 21.0, 1.5)), Net(L, N(&[(12.5, 12.0), (21.0, 12.0)])), Net(L, N(&[(17.5, 8.5), (21.0, 12.0), (17.5, 15.5)]))];
 pub const XOAY_P: B = &[Net(X, N(&[(4.0, 13.0), (4.0, 21.0), (15.0, 21.0), (15.0, 13.0), (4.0, 13.0)])), Net(X, C(11.0, 11.0, 7.5, -150.0, -10.0)), Net(L, N(&[(15.0, 6.5), (18.6, 10.0), (21.5, 5.8)]))];
 pub const XOAY_T: B = &[Net(X, N(&[(9.0, 13.0), (9.0, 21.0), (20.0, 21.0), (20.0, 13.0), (9.0, 13.0)])), Net(X, C(13.0, 11.0, 7.5, -170.0, -30.0)), Net(L, N(&[(9.0, 6.5), (5.4, 10.0), (2.5, 5.8)]))];
+/// Chồng trang có mũi tên chạy tiếp: xử lý hàng loạt.
+pub const LOAT: B = &[Net(X, K(3.0, 3.0, 12.0, 14.0, 1.2)), Net(X, N(&[(7.5, 17.0), (15.5, 17.0), (15.5, 6.5)])), Net(X, N(&[(11.0, 20.5), (19.0, 20.5), (19.0, 10.0)])), Net(L, N(&[(6.0, 6.5), (9.2, 8.5), (6.0, 10.5), (6.0, 6.5)]))];
+/// Trang trong vòng mũi tên: xoay cách xem.
+pub const XOAY_XEM: B = &[Net(X, K(8.5, 7.5, 15.5, 16.5, 0.8)), Net(L, C(12.0, 12.0, 9.0, -60.0, 200.0)), Net(L, N(&[(16.3, 8.0), (16.5, 4.2), (20.3, 4.4)]))];
+/// Trang chữ và con mắt: xem dạng chữ.
+pub const XEM_CHU: B = &[Net(X, N(&[(11.0, 21.5), (4.0, 21.5), (4.0, 2.5), (18.0, 2.5), (18.0, 10.0)])), Net(X, N(&[(7.5, 7.0), (14.5, 7.0)])), Net(X, N(&[(7.5, 11.0), (13.0, 11.0)])), Net(L, N(&[(10.5, 17.0), (13.0, 14.5), (16.5, 13.5), (20.0, 14.5), (22.5, 17.0), (20.0, 19.5), (16.5, 20.5), (13.0, 19.5), (10.5, 17.0)])), Net(L, T(16.5, 17.0, 1.6))];
 pub const LEN: B = &[Net(X, K(4.0, 11.0, 20.0, 21.0, 1.5)), Net(L, N(&[(12.0, 17.5), (12.0, 3.0)])), Net(L, N(&[(7.5, 7.5), (12.0, 3.0), (16.5, 7.5)]))];
 pub const XUONG: B = &[Net(X, K(4.0, 3.0, 20.0, 13.0, 1.5)), Net(L, N(&[(12.0, 6.5), (12.0, 21.0)])), Net(L, N(&[(7.5, 16.5), (12.0, 21.0), (16.5, 16.5)]))];
 pub const THUNG_RAC: B = &[Net(X, N(&[(4.0, 6.5), (20.0, 6.5)])), Net(X, N(&[(9.0, 6.0), (9.0, 3.0), (15.0, 3.0), (15.0, 6.0)])), Net(X, N(&[(6.0, 7.0), (7.0, 21.0), (17.0, 21.0), (18.0, 7.0)])), Net(L, N(&[(10.3, 11.0), (10.6, 17.0)])), Net(L, N(&[(13.7, 11.0), (13.4, 17.0)]))];
@@ -283,7 +289,7 @@ mod kiem {
     #[test]
     #[ignore = "cần QCF_XEM=đường dẫn file PNG"]
     fn xem_bieu_tuong() {
-        let ds: &[B] = &[MO, LUU, HOAN_TAC, SUA, SUA_DOAN, THEM_CHU, TO_SANG, OCR, OCR_LAI, DUNG, KINH, THEM_ANH, CHE, XOA_VUNG, GHEP, TACH, XOAY_P, XOAY_T, LEN, XUONG, THUNG_RAC, COT, KHUNG, KE, EXCEL, WORD, VAN_BAN, NHAN, KIEM, TIM_NHIEU, SO_SANH, SUA_HONG, CHEP, TU_DIEN, GIOI_THIEU, XEM, VUA_NGANG, PHONG, THU, CONG, TRU, DONG, GAP_LEN, GAP_XUONG, CS_THU, CS_PHONG, CS_LAI, NGHIENG, BUT, DUONG, MUI_TEN, HINH_KHUNG, ELIP, TAY, TRANG_TOI, TRANG_SANG, DAM, MAU_KHAC];
+        let ds: &[B] = &[MO, LUU, HOAN_TAC, SUA, SUA_DOAN, THEM_CHU, TO_SANG, OCR, OCR_LAI, DUNG, KINH, THEM_ANH, CHE, XOA_VUNG, GHEP, TACH, XOAY_P, XOAY_T, LOAT, XOAY_XEM, XEM_CHU, LEN, XUONG, THUNG_RAC, COT, KHUNG, KE, EXCEL, WORD, VAN_BAN, NHAN, KIEM, TIM_NHIEU, SO_SANH, SUA_HONG, CHEP, TU_DIEN, GIOI_THIEU, XEM, VUA_NGANG, PHONG, THU, CONG, TRU, DONG, GAP_LEN, GAP_XUONG, CS_THU, CS_PHONG, CS_LAI, NGHIENG, BUT, DUONG, MUI_TEN, HINH_KHUNG, ELIP, TAY, TRANG_TOI, TRANG_SANG, DAM, MAU_KHAC];
         dat_toi(std::env::var_os("QCF_TOI").is_some());
         let mut b = Bang::moi(960, 600, mau().nen);
         for (n, i) in ds.iter().enumerate() {

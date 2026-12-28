@@ -29,11 +29,13 @@ pub struct Anh {
     pub y: i32,
     pub w: u32,
     pub h: u32,
+    /// Số lần xoay phải 90 độ, chỉ dùng khi vẽ cả trang; cỡ ở trên là cỡ sau khi xoay.
+    pub xoay: u8,
 }
 
 impl Anh {
     pub fn trang(loai: Loai, ma: u32, i: usize, w: u32, h: u32) -> Self {
-        Self { loai, ma, i, rong: w, cao: h, x: 0, y: 0, w, h }
+        Self { loai, ma, i, rong: w, cao: h, x: 0, y: 0, w, h, xoay: 0 }
     }
 }
 
@@ -207,8 +209,33 @@ impl Drop for Nen {
     }
 }
 
+/// Xoay mảng điểm ảnh BGRA cỡ w x h sang phải `k` lần 90 độ.
+pub fn xoay_anh(d: Vec<u8>, w: usize, h: usize, k: u8) -> Vec<u8> {
+    if k == 0 || d.len() != w * h * 4 {
+        return d;
+    }
+    let (rw, rh) = if k % 2 == 1 { (h, w) } else { (w, h) };
+    let mut ra = Vec::with_capacity(d.len());
+    for y in 0..rh {
+        for x in 0..rw {
+            let (gx, gy) = match k {
+                1 => (y, h - 1 - x),
+                2 => (w - 1 - x, h - 1 - y),
+                _ => (w - 1 - y, x),
+            };
+            let o = (gy * w + gx) * 4;
+            ra.extend_from_slice(&d[o..o + 4]);
+        }
+    }
+    ra
+}
+
 fn lam(v: &Lam, t: &BanDoc, td: &TuDien) -> Tin {
     match *v {
+        Lam::Ve(a) if a.xoay != 0 => {
+            let (w, h) = if a.xoay % 2 == 1 { (a.h, a.w) } else { (a.w, a.h) };
+            Tin::Ve(a, xoay_anh(t.ve_vung(a.i, w, h, 0, 0, w, h).unwrap_or_default(), w as usize, h as usize, a.xoay))
+        }
         Lam::Ve(a) => Tin::Ve(a, t.ve_vung(a.i, a.rong, a.cao, a.x, a.y, a.w, a.h).unwrap_or_default()),
         Lam::Chu(ma, i) => Tin::Chu(ma, doc_trang::can_ocr(t, i).unwrap_or(true), doc_trang::lay_chu(t, i, td).unwrap_or_default()),
         Lam::Loai(ma, i) => {

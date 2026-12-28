@@ -42,6 +42,9 @@ const LENH: &[Lenh] = &[
     (XUONG, "Chuyển\nxuống", hinh::XUONG, "Chuyển các trang đã chọn ra sau"),
     (XOA, "Xóa\ntrang", hinh::THUNG_RAC, "Xóa các trang đã chọn, hoàn tác được"),
     (OCR, "OCR", hinh::OCR, "Đọc chữ trên các trang quét (Alt+O)"),
+    (HANG_LOAT, "Xử lý\nhàng loạt", hinh::LOAT, "Chọn nhiều file quét, app tự đọc chữ và lưu từng file"),
+    (XOAY_XEM, "Xoay\ncách xem", hinh::XOAY_XEM, "Xoay trang trên màn hình để đọc, file không đổi"),
+    (XEM_CHU, "Xem\ndạng chữ", hinh::XEM_CHU, "Xem cả tài liệu dưới dạng chữ, để đọc và chép (Ctrl+6)"),
     (OCR_LAI, "OCR lại\ntrang này", hinh::OCR_LAI, "Đọc lại trang đang xem"),
     (KHUNG, "Khung\nsoát", hinh::KHUNG, "Hiện hoặc đóng khung soát chữ (F9)"),
     (R_KE, "Chỗ cần\nsoát kế", hinh::KE, "Tới từ kế tiếp cần soát (F8)"),
@@ -63,8 +66,8 @@ pub(super) const TAB: [(&str, &[&[usize]]); 5] = [
     ("Tệp", &[]),
     ("Trang chủ", &[&[XEM, CHEP], &[VUA_NGANG, PHONG_TO, THU_NHO], &[COT, KHUNG], &[SUA_DONG, THEM_CHU, THEM_ANH], &[TO_SANG, V_BUT], &[OCR, R_KE], &[X_EXCEL, X_WORD]]),
     ("Chỉnh sửa", &[&[XEM], &[SUA_DONG, SUA_DOAN, THEM_CHU, THEM_ANH], &[CHE, XOA_VUNG], &[TO_SANG], &[V_BUT, V_BUT + 1, V_BUT + 2, V_BUT + 3, V_BUT + 4], &[V_BUT + 5]]),
-    ("Xem và trang", &[&[XEM], &[VUA_NGANG, PHONG_TO, THU_NHO], &[COT, KHUNG], &[GHEP, TACH], &[XOAY_T, XOAY_P], &[LEN, XUONG], &[XOA], &[SANG_TOI]]),
-    ("OCR và công cụ", &[&[OCR, OCR_LAI], &[KHUNG, R_KE, TU_DIEN], &[X_EXCEL, X_WORD, X_TXT], &[X_LO, X_KIEM], &[TIM_NHIEU, SO_SANH, SUA_HONG], &[GIOI_THIEU]]),
+    ("Xem và trang", &[&[XEM, XEM_CHU], &[VUA_NGANG, PHONG_TO, THU_NHO, XOAY_XEM], &[COT, KHUNG], &[GHEP, TACH], &[XOAY_T, XOAY_P], &[LEN, XUONG], &[XOA], &[SANG_TOI]]),
+    ("OCR và công cụ", &[&[OCR, OCR_LAI, HANG_LOAT], &[KHUNG, R_KE, TU_DIEN], &[X_EXCEL, X_WORD, X_TXT], &[X_LO, X_KIEM], &[TIM_NHIEU, SO_SANH, SUA_HONG], &[GIOI_THIEU]]),
 ];
 
 /// Tab có các nút vẽ.
@@ -378,9 +381,9 @@ impl App {
 
     /// Nút nào đang bật.
     pub(super) fn dong_bo_nut(&self) {
-        let chon = self.lenh_che_do().unwrap_or(if self.l.tl.is_some() { XEM } else { 0 });
+        let chon = self.lenh_che_do().unwrap_or(if self.l.tl.is_some() && !self.xem_chu { XEM } else { 0 });
         for ((id, ..), h) in LENH.iter().zip(&self.r.nut) {
-            crate::nut::bat(*h, *id == chon || (*id == COT && self.hien_cot) || (*id == KHUNG && self.kieu_khung == Khung::Soat));
+            crate::nut::bat(*h, *id == chon || (*id == COT && self.hien_cot) || (*id == KHUNG && self.kieu_khung == Khung::Soat) || (*id == XEM_CHU && self.xem_chu) || (*id == XOAY_XEM && self.l.xoay_xem != 0) || (*id == HANG_LOAT && self.kieu_khung == Khung::Hang));
         }
     }
 
@@ -388,7 +391,7 @@ impl App {
     pub(super) fn mo_nut(&self) {
         let (co, ban) = (self.l.tl.is_some(), self.ocr.ban);
         let duoc = |id: usize| match id {
-            MO | TIM_NHIEU | SUA_HONG | TU_DIEN | GIOI_THIEU | SANG_TOI => true,
+            MO | HANG_LOAT | TIM_NHIEU | SUA_HONG | TU_DIEN | GIOI_THIEU | SANG_TOI => true,
             OCR => co || ban,
             OCR_LAI => co && !ban,
             HOAN_TAC => self.l.co_hoan_tac(),
@@ -447,7 +450,7 @@ impl App {
                     DeleteObject(cu);
                 }
             }
-            for h in [self.xem, self.ds, self.kiem, self.tn[5], self.chu_thich] {
+            for h in [self.xem, self.van, self.ds, self.kiem, self.tn[5], self.h.o[5], self.chu_thich] {
                 dat_toi_cho(h, "Explorer");
             }
             for h in [self.k.font.0, self.k.co.0, self.k.day.0] {
@@ -458,7 +461,7 @@ impl App {
                     dat_toi_cho(i.hwndList, "Explorer");
                 }
             }
-            for h in [self.kiem, self.tn[5]] {
+            for h in [self.kiem, self.tn[5], self.h.o[5]] {
                 SendMessageW(h, LVM_SETBKCOLOR, 0, mau_gdi(m.o) as LPARAM);
                 SendMessageW(h, LVM_SETTEXTBKCOLOR, 0, mau_gdi(m.o) as LPARAM);
                 SendMessageW(h, LVM_SETTEXTCOLOR, 0, mau_gdi(m.chu) as LPARAM);

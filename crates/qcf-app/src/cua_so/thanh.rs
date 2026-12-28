@@ -432,7 +432,31 @@ impl App {
             let c = if nhieu { h0 + self.px(50) } else { co * 4 / 3 + self.px(8) };
             MoveWindow(self.sua, m[0] - self.px(3), m[1] - self.px(4), rong, c, 1);
         }
+        self.co_o_sua();
         ve_lai(self.sua);
+    }
+
+    /// Ô sửa một dòng: chữ dài thì xuống hàng trong ô và ô cao thêm, để luôn thấy đủ cả dòng.
+    pub(super) fn co_o_sua(&self) {
+        let (false, Some((i, hop))) = (self.sua.is_null() || self.l.che_do == CheDo::SuaDoan, self.o_sua) else { return };
+        let m = self.l.hop_man(i, hop);
+        unsafe {
+            let f = SendMessageW(self.sua, WM_GETFONT, 0, 0) as HFONT;
+            let mut t: LOGFONTW = std::mem::zeroed();
+            GetObjectW(f, std::mem::size_of::<LOGFONTW>() as i32, &mut t as *mut _ as _);
+            let cao = t.lfHeight.abs() * 4 / 3;
+            let (x, y) = (m[0] - self.px(3), m[1] - self.px(4));
+            let cho = (self.l.vw - x.max(0) - self.px(6)).max(self.px(160));
+            let rong = (self.rong_chu(&doc_chu(self.sua), f) + self.px(40)).max(m[2] - m[0] + self.px(80)).clamp(self.px(160).min(cho), cho);
+            let dat = |c: i32| SetWindowPos(self.sua, null_mut(), x, y, rong, c, SWP_NOZORDER | SWP_NOACTIVATE);
+            // Đặt bề ngang trước thì Windows mới đếm đúng số hàng
+            dat(cao + self.px(8));
+            let n = SendMessageW(self.sua, EM_GETLINECOUNT, 0, 0).clamp(1, 8) as i32;
+            if n > 1 {
+                dat(cao * n + self.px(8));
+                SendMessageW(self.sua, EM_LINESCROLL, 0, -100);
+            }
+        }
     }
 
     /// Màu chữ và màu nền của ô nhập.
