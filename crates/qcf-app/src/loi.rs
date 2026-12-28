@@ -1,5 +1,5 @@
 //! Trạng thái tài liệu đang mở và mọi thao tác, không dính tới cửa sổ. Tọa độ trang tính bằng điểm (1/72 inch).
-use crate::{hinh::to_net, nen::{Anh, Loai, Nen, Tin}};
+use crate::{hinh::{mau, to_net}, nen::{Anh, Loai, Nen, Tin}};
 use anyhow::{anyhow, bail, Context, Result};
 use image::RgbImage;
 use qcf_export::{bo_cuc, qc, so_sanh::Ben, tim::Kim, trang as doc_trang, Khoi};
@@ -699,9 +699,9 @@ impl Loi {
         let mut a = std::mem::take(&mut self.dem);
         a.clear();
         a.resize((vw * vh * 4) as usize, 255);
-        // Nền xám xanh nhạt quanh trang
+        let (nen, vien) = (mau().xem, mau().vien_o);
         for p in a.chunks_exact_mut(4) {
-            p[..3].copy_from_slice(&[236, 229, 222]);
+            p[..3].copy_from_slice(&[nen[2], nen[1], nen[0]]);
         }
         if self.tl.is_none() {
             self.dem = a;
@@ -737,7 +737,7 @@ impl Loi {
         for &i in &hien {
             let k = self.khung(i);
             let (x, y) = (k.0 - self.cx, k.1 - self.cy);
-            b.vien([x - 1, y - 1, x + k.2 + 1, y + k.3 + 1], [214, 203, 192], 1);
+            b.vien([x - 1, y - 1, x + k.2 + 1, y + k.3 + 1], [vien[2], vien[1], vien[0]], 1);
         }
         for &i in &hien {
             if let Some(k) = self.trang[i].kq.as_ref().filter(|_| self.trang[i].ocr) {

@@ -198,11 +198,13 @@ impl App {
         let k = &self.k;
         let cao = p(42);
         let mut x = p(10);
+        // Dời nút khi thanh đang ngừng vẽ, không thì ô màu lướt qua chỗ cũ thành vệt
+        sap_yen(self.thanh, || {
         let mut dat = |h: HWND, co: bool, w: i32, c: i32, sau: i32| {
             hien(h, co);
             if co {
                 // Ô chọn: chiều cao ở đây là của danh sách thả xuống
-                unsafe { MoveWindow(h, x, (cao - c.min(p(30))) / 2 + if c > p(100) { p(3) } else { 0 }, w, c, 1) };
+                unsafe { MoveWindow(h, x, (cao - c.min(p(30))) / 2 + if c > p(100) { p(3) } else { 0 }, w, c, 0) };
                 x += w + sau;
             }
         };
@@ -213,7 +215,7 @@ impl App {
         dat(k.dam.0, chu, p(30), p(30), p(2));
         dat(k.nghieng.0, chu, p(30), p(30), p(12));
         for (i, h) in k.but.iter().enumerate() {
-            dat(*h, ve, p(32), p(30), if i == 4 { p(10) } else if i == 5 { p(14) } else { p(2) });
+            dat(*h, ve && (self.r.thu || self.r.dang != TAB_CHU_THICH), p(32), p(30), if i == 4 { p(10) } else if i == 5 { p(14) } else { p(2) });
         }
         dat(k.day.0, ve, p(76), p(320), p(12));
         for (i, h) in k.mau.iter().enumerate() {
@@ -222,11 +224,12 @@ impl App {
         dat(k.khac.0, chu || ve || loai == Thanh::To, p(30), p(30), p(14));
         let nut = p(82);
         unsafe {
-            MoveWindow(k.xong.0, rong - nut - p(10), (cao - p(28)) / 2, nut, p(28), 1);
-            MoveWindow(k.nhac.0, x, (cao - p(20)) / 2, (rong - nut - p(20) - x).max(0), p(20), 1);
+            MoveWindow(k.xong.0, rong - nut - p(10), (cao - p(28)) / 2, nut, p(28), 0);
+            MoveWindow(k.nhac.0, x, (cao - p(20)) / 2, (rong - nut - p(20) - x).max(0), p(20), 0);
         }
         hien(k.xong.0, loai != Thanh::An);
         hien(k.nhac.0, loai != Thanh::An);
+        });
     }
 
     /// Kiểu chữ hiện tại của chỗ đang sửa hoặc sẽ thêm; None nếu chưa bấm vào chữ nào.
@@ -246,14 +249,7 @@ impl App {
     /// Đưa trạng thái hiện tại lên thanh.
     pub(super) fn dong_bo_thanh(&mut self) {
         let loai = self.loai_thanh();
-        for (id, co) in [
-            (SUA, matches!(self.l.che_do, CheDo::SuaDong | CheDo::SuaDoan | CheDo::ThemAnh | CheDo::Che | CheDo::XoaVung)),
-            (THEM_CHU, self.l.che_do == CheDo::ThemChu),
-            (TO_SANG, loai == Thanh::To),
-            (VE, loai == Thanh::Ve),
-        ] {
-            crate::nut::bat(self.nut_id(id), co);
-        }
+        self.dong_bo_nut();
         for ((_, b, ..), h) in BUT.iter().zip(&self.k.but) {
             crate::nut::bat(*h, self.l.che_do == CheDo::Ve(*b));
         }
@@ -440,7 +436,7 @@ impl App {
     pub(super) fn mau_o_sua(&self) -> ([u8; 3], [u8; 3]) {
         let m = self.kieu_dang().and_then(|k| k.mau).unwrap_or([0; 3]);
         // Chữ gần trắng thì nền ô phải tối mới thấy
-        (m, if m.iter().map(|v| *v as u32).sum::<u32>() > 600 { hinh::CHU_MO } else { hinh::TRANG })
+        (m, if m.iter().map(|v| *v as u32).sum::<u32>() > 600 { [98, 106, 119] } else { hinh::TRANG })
     }
 
     fn dat_mau(&mut self, m: [u8; 3]) {
@@ -587,14 +583,16 @@ pub(super) unsafe extern "system" fn tt_thanh(h: HWND, m: u32, wp: WPARAM, lp: L
         WM_COMMAND | WM_DRAWITEM => SendMessageW(a.chinh, m, wp, lp),
         WM_CTLCOLORSTATIC => {
             SetBkMode(wp as HDC, TRANSPARENT as _);
-            SetTextColor(wp as HDC, crate::nut::mau_gdi(hinh::CHU_MO));
-            a.co_nen as LRESULT
+            SetTextColor(wp as HDC, crate::nut::mau_gdi(hinh::mau().mo));
+            a.co_khung as LRESULT
         }
+        WM_CTLCOLOREDIT | WM_CTLCOLORLISTBOX => a.mau_o(wp as HDC),
+        WM_ERASEBKGND => 1,
         WM_PAINT => {
             let mut p: PAINTSTRUCT = std::mem::zeroed();
             let dc = BeginPaint(h, &mut p);
             let (r, c) = vung(h);
-            FillRect(dc, &RECT { left: 0, top: 0, right: r, bottom: c }, a.co_nen);
+            FillRect(dc, &RECT { left: 0, top: 0, right: r, bottom: c }, a.co_khung);
             FillRect(dc, &RECT { left: 0, top: c - 1, right: r, bottom: c }, a.co_vien);
             EndPaint(h, &p);
             0

@@ -1,6 +1,6 @@
 //! Nút phẳng có biểu tượng. Vẫn là nút BUTTON của Windows nên bấm bằng phím và trình đọc màn hình vẫn dùng được; app chỉ tự vẽ mặt nút.
-use crate::hinh::{Bang, Mau, Net, CHINH, CHINH_NHAT, CHU, CHU_MO, NEN, RE_CHUOT, TRANG, VIEN};
-use std::{cell::{Cell, RefCell}, collections::HashMap, mem::zeroed, ptr::{null, null_mut}};
+use crate::hinh::{mau, Bang, Mau, Net, TRANG};
+use std::{cell::{Cell, RefCell}, collections::HashMap, mem::zeroed, ptr::null};
 use windows_sys::Win32::{
     Foundation::*,
     Graphics::Gdi::*,
@@ -11,8 +11,8 @@ pub type BieuTuong = &'static [Net];
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum Dang {
-    /// Biểu tượng to, chữ bên dưới. `true`: bấm thì mở menu.
-    Lon(bool),
+    /// Biểu tượng to, một hoặc hai dòng chữ bên dưới.
+    Lon,
     /// Chỉ có biểu tượng nhỏ.
     Nho,
     /// Nút viền có chữ.
@@ -21,6 +21,12 @@ pub enum Dang {
     Chinh,
     /// Ô màu.
     OMau(Mau),
+    /// Tên tab, gạch chân khi đang mở.
+    Tab,
+    /// Nút của cửa sổ. `true`: nút đóng, rê chuột thì đỏ.
+    CuaSo(bool),
+    /// Ô đánh dấu có chữ bên phải.
+    DanhDau,
 }
 
 #[derive(Clone, Copy)]
@@ -55,6 +61,9 @@ pub fn la_nut(h: HWND) -> bool {
 }
 pub fn bat(h: HWND, co: bool) {
     doi(h, |n| std::mem::replace(&mut n.bat, co) != co);
+}
+pub fn dang_bat(h: HWND) -> bool {
+    NUT.with(|n| n.borrow().get(&(h as usize)).is_some_and(|n| n.bat))
 }
 pub fn thu_gon(h: HWND, co: bool) {
     doi(h, |n| std::mem::replace(&mut n.gon, co) != co);
@@ -100,53 +109,72 @@ pub unsafe fn dan_bang(dc: HDC, x: i32, y: i32, b: &Bang) {
 }
 
 /// Vẽ nút khi Windows gửi WM_DRAWITEM. `nen`: màu nền quanh nút. Trả về false nếu không phải nút của app.
-pub unsafe fn ve(d: &DRAWITEMSTRUCT, nen: Mau, dpi: i32, font: HFONT) -> bool {
+pub unsafe fn ve(d: &DRAWITEMSTRUCT, nen: Mau, dpi: i32, font: HFONT, font_dam: HFONT) -> bool {
     let Some(n) = NUT.with(|n| n.borrow().get(&(d.hwndItem as usize)).copied()) else { return false };
     let k = dpi as f32 / 96.0;
+    let m = mau();
     let (w, h) = (d.rcItem.right, d.rcItem.bottom);
     let (fw, fh) = (w as f32, h as f32);
     let (mo, nhan, re) = (d.itemState & ODS_DISABLED != 0, d.itemState & ODS_SELECTED != 0, RE.get() == d.hwndItem as usize);
     let mut b = Bang::moi(w, h, nen);
     let mut khung = RECT { left: 0, top: 0, right: w, bottom: h };
-    let mut mau_chu = if mo { [165, 175, 188] } else { CHU };
-    let mut can = DT_CENTER;
+    let mut mau_chu = if mo { m.tat } else { m.chu };
+    let mut can = DT_CENTER | DT_SINGLELINE | DT_VCENTER;
+    let mut phong = font;
     let mut co_chu = true;
     let vien_o = |le: f32| [le, le, fw - le, fh - le];
     match n.dang {
-        Dang::Lon(_) | Dang::Nho => {
-            let to = if n.bat { Some(CHINH_NHAT) } else if mo { None } else if nhan { Some(VIEN) } else if re { Some(RE_CHUOT) } else { None };
+        Dang::Lon | Dang::Nho => {
+            let to = if n.bat { Some(m.bat) } else if mo { None } else if nhan { Some(m.bat) } else if re { Some(m.re) } else { None };
             if to.is_some() {
-                b.khung(vien_o(k), 6.0 * k, to, n.bat.then_some(([164, 199, 243], k)));
+                b.khung(vien_o(0.5), 4.0 * k, to, None);
             }
-            let lon = matches!(n.dang, Dang::Lon(_)) && !n.gon;
-            let co = if matches!(n.dang, Dang::Nho) { 18.0 * k } else { 24.0 * k };
-            let co_menu = n.dang == Dang::Lon(true);
-            let x = (fw - co) / 2.0 - if co_menu { 4.0 * k } else { 0.0 };
-            let y = if lon { 6.0 * k } else { (fh - co) / 2.0 };
+            let lon = n.dang == Dang::Lon && !n.gon;
+            let co = if n.dang == Dang::Nho { 18.0 * k } else { 25.0 * k };
             if let Some(i) = n.hinh {
-                b.bieu_tuong(i, x, y, co, mo);
-            }
-            if co_menu {
-                let (cx, cy, r) = (x + co + 6.5 * k, y + co / 2.0 + k, 2.6 * k);
-                let m = if mo { [178, 187, 199] } else { CHU_MO };
-                crate::hinh::to_net(&mut b.d, w, h, &[vec![(cx - r, cy - r / 2.0), (cx, cy + r / 2.0), (cx + r, cy - r / 2.0)]], 0.7 * k, [m[2], m[1], m[0]]);
+                b.bieu_tuong(i, ((fw - co) / 2.0).round(), if lon { 5.0 * k } else { (fh - co) / 2.0 }.round(), co, mo);
             }
             co_chu = lon;
-            khung.top = (32.0 * k) as i32;
-            khung.bottom = h - (3.0 * k) as i32;
+            can = DT_CENTER;
+            khung.top = (34.0 * k) as i32;
+        }
+        Dang::Tab => {
             if n.bat {
-                mau_chu = CHINH;
+                (mau_chu, phong) = (m.nhan, font_dam);
+                let (y, le) = (fh - 2.5 * k, 9.0 * k);
+                b.khung([le, y, fw - le, fh], 1.2 * k, Some(m.nhan), None);
+            } else if re || nhan {
+                b.khung([k, 3.0 * k, fw - k, fh - 4.0 * k], 4.0 * k, Some(m.re), None);
             }
+        }
+        Dang::CuaSo(dong) => {
+            if re || nhan {
+                b = Bang::moi(w, h, if dong { [196, 43, 28] } else { m.bat });
+            }
+            let co = 17.0 * k;
+            if let Some(i) = n.hinh {
+                b.bieu_tuong(i, ((fw - co) / 2.0).round(), ((fh - co) / 2.0).round(), co, false);
+            }
+            co_chu = false;
+        }
+        Dang::DanhDau => {
+            let (co, y) = (16.0 * k, (fh - 16.0 * k) / 2.0);
+            b.khung([0.5, y, co, y + co], 3.0 * k, Some(if n.bat { m.chinh[0] } else { m.o }), (!n.bat).then_some((if re { m.nhan } else { m.vien_o }, k)));
+            if n.bat {
+                b.bieu_tuong(crate::hinh::XONG, 2.0 * k, y + 2.0 * k, 12.0 * k, false);
+            }
+            khung.left = (23.0 * k) as i32;
+            can = DT_LEFT | DT_SINGLELINE | DT_VCENTER;
         }
         Dang::Thuong | Dang::Chinh => {
             let chinh = n.dang == Dang::Chinh;
             let to = match (chinh, mo) {
-                (true, false) => if nhan { [18, 78, 163] } else if re { [45, 121, 225] } else { CHINH },
-                (true, true) => [190, 205, 226],
-                _ => if nhan { VIEN } else if re && !mo { RE_CHUOT } else { TRANG },
+                (true, false) => m.chinh[if nhan { 2 } else { re as usize }],
+                (true, true) => m.bat,
+                _ => if nhan { m.bat } else if re && !mo { m.re } else { m.o },
             };
-            b.khung(vien_o(0.5), 5.0 * k, Some(to), (!chinh).then_some(([196, 205, 217], k)));
-            if chinh {
+            b.khung(vien_o(0.5), 4.0 * k, Some(to), (!chinh).then_some((m.vien_o, k)));
+            if chinh && !mo {
                 mau_chu = TRANG;
             }
             let trai = GetWindowLongPtrW(d.hwndItem, GWL_STYLE) as u32 & BS_LEFT as u32 != 0;
@@ -157,82 +185,57 @@ pub unsafe fn ve(d: &DRAWITEMSTRUCT, nen: Mau, dpi: i32, font: HFONT) -> bool {
                 khung.left = (30.0 * k) as i32;
             }
             if trai || n.hinh.is_some() {
-                can = DT_LEFT;
+                can = DT_LEFT | DT_SINGLELINE | DT_VCENTER;
             }
         }
-        Dang::OMau(m) => {
+        Dang::OMau(o) => {
             let le = 4.0 * k;
             if n.bat || re && !mo {
-                b.khung(vien_o(0.5), 5.0 * k, Some(TRANG), Some((if n.bat { CHINH } else { VIEN }, 1.6 * k)));
+                b.khung(vien_o(0.5), 5.0 * k, None, Some((if n.bat { m.nhan } else { m.vien_o }, 1.6 * k)));
             }
-            b.khung(vien_o(le), 3.0 * k, Some(if mo { [226, 231, 237] } else { m }), Some(([190, 198, 209], k)));
+            b.khung(vien_o(le), 3.0 * k, Some(if mo { m.bat } else { o }), Some((m.vien_o, k)));
             co_chu = false;
         }
     }
     // Khung báo nút đang được chọn bằng phím
     if d.itemState & ODS_FOCUS != 0 && d.itemState & ODS_NOFOCUSRECT == 0 {
-        b.khung(vien_o(k), 5.0 * k, None, Some((CHINH, 1.4 * k)));
+        b.khung(vien_o(k), 5.0 * k, None, Some((m.nhan, 1.4 * k)));
     }
     dan_bang(d.hDC, 0, 0, &b);
     if co_chu {
         let mut t = [0u16; 200];
         let dai = GetWindowTextW(d.hwndItem, t.as_mut_ptr(), 200);
-        let cu = SelectObject(d.hDC, font);
+        let cu = SelectObject(d.hDC, phong);
         SetBkMode(d.hDC, TRANSPARENT as _);
         SetTextColor(d.hDC, mau_gdi(mau_chu));
-        DrawTextW(d.hDC, t.as_ptr(), dai, &mut khung, can | DT_SINGLELINE | DT_VCENTER | DT_HIDEPREFIX | DT_END_ELLIPSIS);
+        DrawTextW(d.hDC, t.as_ptr(), dai, &mut khung, can | DT_HIDEPREFIX | DT_END_ELLIPSIS);
         SelectObject(d.hDC, cu);
     }
     true
 }
 
-/// Ảnh nhỏ cho mục menu, nền trong suốt. Người gọi phải xóa sau khi đóng menu.
-pub unsafe fn anh_menu(i: BieuTuong, co: i32, mo: bool) -> HBITMAP {
-    // Vẽ trên nền trắng và nền đen rồi suy ra độ trong suốt
-    let [t, d] = [TRANG, [0; 3]].map(|n| {
-        let mut b = Bang::moi(co, co, n);
-        b.bieu_tuong(i, 0.0, 0.0, co as f32, mo);
-        b.d
-    });
-    let mut bi: BITMAPINFO = zeroed();
-    bi.bmiHeader = BITMAPINFOHEADER { biSize: 40, biWidth: co, biHeight: -co, biPlanes: 1, biBitCount: 32, biCompression: BI_RGB, ..zeroed() };
-    let mut p = null_mut();
-    let h = CreateDIBSection(null_mut(), &bi, DIB_RGB_COLORS, &mut p, null_mut(), 0);
-    if h.is_null() || p.is_null() {
-        return null_mut();
-    }
-    let ra = std::slice::from_raw_parts_mut(p as *mut u8, t.len());
-    for ((o, t), d) in ra.chunks_exact_mut(4).zip(t.chunks_exact(4)).zip(d.chunks_exact(4)) {
-        let phu = (0..3).map(|c| 255 - t[c].saturating_sub(d[c])).max().unwrap_or(0);
-        for c in 0..3 {
-            o[c] = d[c].min(phu);
-        }
-        o[3] = phu;
-    }
-    h
-}
-
 /// Màn hình khi chưa mở file nào.
 pub unsafe fn ve_trang_dau(dc: HDC, w: i32, h: i32, dpi: i32, font: HFONT, font_dam: HFONT) {
     let k = dpi as f32 / 96.0;
-    let mut b = Bang::moi(w, h, NEN);
+    let m = mau();
+    let mut b = Bang::moi(w, h, m.xem);
     let (cx, cy) = (w as f32 / 2.0, h as f32 / 2.0);
     let (rw, rh) = ((230.0 * k).min(cx - 12.0 * k), (125.0 * k).min(cy - 12.0 * k));
     if rw > 60.0 && rh > 60.0 {
-        b.khung([cx - rw, cy - rh, cx + rw, cy + rh], 14.0 * k, Some(TRANG), Some((VIEN, 1.5 * k)));
-        b.bieu_tuong(crate::hinh::MO, cx - 32.0 * k, cy - 92.0 * k, 64.0 * k, false);
+        b.khung([cx - rw, cy - rh, cx + rw, cy + rh], 14.0 * k, Some(m.nen), Some((m.vien, 1.5 * k)));
+        b.bieu_tuong(crate::hinh::MO, cx - 28.0 * k, cy - 88.0 * k, 56.0 * k, false);
     }
     dan_bang(dc, 0, 0, &b);
     SetBkMode(dc, TRANSPARENT as _);
-    let dong = |s: &str, y: f32, f: HFONT, m: Mau| {
+    let dong = |s: &str, y: f32, f: HFONT, c: Mau| {
         let t: Vec<u16> = s.encode_utf16().collect();
         let mut r = RECT { left: 0, top: (cy + y * k) as i32, right: w, bottom: (cy + (y + 26.0) * k) as i32 };
         let cu = SelectObject(dc, f);
-        SetTextColor(dc, mau_gdi(m));
+        SetTextColor(dc, mau_gdi(c));
         DrawTextW(dc, t.as_ptr(), t.len() as i32, &mut r, DT_CENTER | DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX);
         SelectObject(dc, cu);
     };
-    dong("Kéo file PDF hoặc ảnh quét vào đây", -10.0, font_dam, CHU);
-    dong("hoặc bấm vào đây để chọn file (Ctrl+O)", 16.0, font, CHU_MO);
-    dong("App chạy trên máy, không gửi dữ liệu ra mạng", 74.0, font, CHU_MO);
+    dong("Kéo file PDF hoặc ảnh quét vào đây", -10.0, font_dam, m.chu);
+    dong("hoặc bấm vào đây để chọn file (Ctrl+O)", 16.0, font, m.mo);
+    dong("App chạy trên máy, không gửi dữ liệu ra mạng", 74.0, font, m.mo);
 }
