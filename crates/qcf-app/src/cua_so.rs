@@ -212,6 +212,8 @@ struct App {
     da_luu: Option<PathBuf>,
     keo: Option<(usize, f32, f32)>,
     loi_nhan: String,
+    /// `loi_nhan` đang là tiến độ OCR hoặc so sánh.
+    nhan_tien_do: bool,
     /// Mã các trang được tự xoay trong lượt OCR đang chạy.
     da_xoay: Vec<u32>,
 }
@@ -482,7 +484,7 @@ pub fn chay() {
             tt_trang: null_mut(), tt_phong: null_mut(), nut_phong: vec![], chu_thich: null_mut(), thanh: null_mut(), k: ThanhKieu::default(), but: But::TuDo, o_tim: std::mem::zeroed(), dong_khung: null_mut(),
             co_nen: null_mut(), co_khung: null_mut(), co_vien: null_mut(), co_o: null_mut(), font_dam: null_mut(), font_doc: null_mut(),
             soat: vec![], lo: vec![], kiem: null_mut(), kiem_nhan: null_mut(), font: null_mut(), dpi, kieu_khung: Khung::An, hien_cot: false, lo_tt: None, da_luu: None, keo: None,
-            da_xoay: vec![], loi_nhan: "Bấm Mở hoặc kéo file PDF vào cửa sổ".into(),
+            da_xoay: vec![], nhan_tien_do: false, loi_nhan: "Bấm Mở hoặc kéo file PDF vào cửa sổ".into(),
         });
         APP.with(|p| p.set(Box::into_raw(a)));
         let a = app().unwrap();
@@ -771,6 +773,7 @@ impl App {
                     dat(o[5], le, y + p(130), w, day - tren - y - p(182));
                     dat(o[6], le, day - tren - p(42), w, p(32));
                     o.iter().for_each(|h| hien(*h, true));
+                    self.co_cot_hang();
                 }
                 Khung::An => {}
             }
@@ -869,7 +872,14 @@ impl App {
 
     fn nhan(&mut self, s: &str) {
         self.loi_nhan = s.into();
+        self.nhan_tien_do = false;
         self.trang_thai();
+    }
+
+    /// Như `nhan`, cho lời báo tiến độ.
+    fn nhan_td(&mut self, s: &str) {
+        self.nhan(s);
+        self.nhan_tien_do = true;
     }
 
     /// Dựng lại cột ảnh trang; giữ các trang đang chọn nếu số trang không đổi.
@@ -1212,7 +1222,7 @@ impl App {
     fn nhan_tin(&mut self) {
         while let Ok(t) = self.ocr.nhan.try_recv() {
             match t {
-                Tin::TienDo(s) => self.nhan(&s),
+                Tin::TienDo(s) => self.nhan_td(&s),
                 Tin::Hang(n, s, ra) => self.tin_hang(n, &s, ra),
                 // Trang của tab đang bị che: chỉ cất kết quả
                 Tin::Xong(ma, kq) if self.l.so != self.ocr_so => {
@@ -1221,6 +1231,12 @@ impl App {
                             let ma = l.trang[i].ma;
                             self.da_xoay.push(ma);
                         }
+                    }
+                    if let Some(c) = self.t.cat.iter_mut().flatten().find(|c| c.l.so == self.ocr_so) {
+                        if c.kieu_khung == Khung::An {
+                            c.kieu_khung = Khung::Soat;
+                        }
+                        c.moi_doc |= c.l.soat.is_none();
                     }
                     ve_lai(self.t.h);
                 }
@@ -1270,6 +1286,9 @@ impl App {
                 }
                 Tin::Loi(s) => {
                     self.ocr.ban = false;
+                    if self.nhan_tien_do {
+                        self.nhan("");
+                    }
                     bao_loi(s);
                 }
                 Tin::Het(n, huy) if self.h.chay.is_some() => {
@@ -1288,7 +1307,11 @@ impl App {
                     let ten = if khac { format!("{}: ", l.ten()) } else { String::new() };
                     let xoay: Vec<String> = da_xoay.iter().filter_map(|m| l.trang.iter().position(|t| t.ma == *m)).map(|i| (i + 1).to_string()).collect();
                     let xoay = if xoay.is_empty() { String::new() } else { format!(". Đã xoay lại trang {} cho đúng chiều", xoay.join(", ")) };
-                    self.loi_nhan = if huy { format!("{ten}Đã hủy. Đọc xong {n} trang{xoay}") } else if khac { format!("{ten}đã đọc xong {n} trang{xoay}") } else { format!("Đã đọc xong {n} trang{xoay}. F8: từ kế tiếp, Enter: xác nhận") };
+                    let rieng = if huy { format!("Đã hủy. Đọc xong {n} trang{xoay}") } else { format!("Đã đọc xong {n} trang{xoay}. F8: từ kế tiếp, Enter: xác nhận") };
+                    self.nhan(&if !khac { rieng.clone() } else if huy { format!("{ten}Đã hủy. Đọc xong {n} trang{xoay}") } else { format!("{ten}đã đọc xong {n} trang{xoay}") });
+                    if let Some(c) = self.t.cat.iter_mut().flatten().find(|c| c.l.so == so) {
+                        c.loi_nhan = rieng;
+                    }
                     self.cap_nhat();
                 }
             }
@@ -1319,7 +1342,7 @@ fn nhan_tin_phu() {
                 dat_chu(a.tn[4], &format!("Đang tìm… {n}/{tong} file, thấy ở {} trang", a.tn_kq.len()));
             }
             TinPhu::TimXong(k) => a.tim_xong(k),
-            TinPhu::DangSo(n, tong) => a.nhan(&format!("Đang so sánh trang {n}/{tong}. Bấm Esc để hủy")),
+            TinPhu::DangSo(n, tong) => a.nhan_td(&format!("Đang so sánh trang {n}/{tong}. Bấm Esc để hủy")),
             TinPhu::SoXong(k) => so_xong(*k),
             TinPhu::Loi(s) if s == qcf_ocr::DA_HUY => a.nhan("Đã hủy so sánh"),
             TinPhu::Loi(s) => {

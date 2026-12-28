@@ -4,6 +4,13 @@
 > chỉ cài đặt trên máy bản final". Không còn điểm dừng giữa các giai đoạn.
 > Bản lưu bền: `/mnt/project-files/qcfinereader/` (sao_luu, goi_goc, mau).
 
+## v1.6.1: sửa lỗi thấy trên Windows thật (28/12/2026)
+
+- Đã cài 1.6.0 trên máy đích và thử bằng file tự tạo: nhiều tab, thả 3 file (giả lập), hàng loạt, xoay xem, xem chữ, highlight, vẽ, lưu đều đúng. OCR một trang sạch khoảng 5 giây, RAM cao nhất khoảng 413 MB.
+- Lời báo tiến độ bị cất theo tab: nay `nhan_tien_do` đánh dấu để không cất, và tab bị che nhận lời báo xong của chính nó. Tab bị che có trang mới đọc xong thì lúc quay lại mở sẵn chỗ cần soát đầu tiên.
+- Chữ trên nút lớn đặt theo chiều cao thật của font, không theo số cố định.
+- Còn lại: ở giao diện tối, hộp hỏi Yes/No vẫn nền trắng (của Windows) và chữ gợi ý trong ô tìm hơi mờ; câu dài ở thanh trạng thái bị cắt khi cửa sổ nhỏ.
+
 ## v1.6.0: ribbon, sáng/tối, nhiều tab, xử lý hàng loạt (28/12/2026)
 
 Cường gửi ảnh ribbon mẫu, chọn thêm "Mở nhiều file bằng tab, Xử lý hàng loạt, rotate view, text viewer". Bản mẫu 1 bị góp ý còn cao và trống bên phải; bản mẫu 2 được "ok duyệt".
