@@ -9,8 +9,10 @@ pub(super) struct Cat {
     pub l: Loi,
     pub da_luu: Option<PathBuf>,
     lo_tt: Option<qc::ThongTinLo>,
-    kieu_khung: Khung,
-    loi_nhan: String,
+    pub kieu_khung: Khung,
+    pub loi_nhan: String,
+    /// Có trang vừa OCR xong trong lúc tab bị che, mà chưa soát chỗ nào.
+    pub moi_doc: bool,
 }
 
 /// Các tab file. `cat[dang]` luôn là None vì tài liệu đó đang nằm ở `App::l`.
@@ -94,7 +96,11 @@ impl App {
     fn cat_di(&mut self, moi: Loi) -> Cat {
         let mut l = std::mem::replace(&mut self.l, moi);
         l.nghi();
-        Cat { l, da_luu: self.da_luu.take(), lo_tt: self.lo_tt.take(), kieu_khung: self.kieu_khung, loi_nhan: std::mem::take(&mut self.loi_nhan) }
+        // Tiến độ của việc đang chạy không thuộc về tab này: cất theo thì lúc quay lại sẽ thấy lời nhắn cũ
+        if std::mem::take(&mut self.nhan_tien_do) {
+            self.loi_nhan.clear();
+        }
+        Cat { l, da_luu: self.da_luu.take(), lo_tt: self.lo_tt.take(), kieu_khung: self.kieu_khung, loi_nhan: std::mem::take(&mut self.loi_nhan), moi_doc: false }
     }
 
     /// Khung nào không thuộc riêng một file thì giữ khi đổi tab.
@@ -112,7 +118,7 @@ impl App {
         self.hien_tab(&cu.l, c.da_luu, c.lo_tt, c.kieu_khung, c.loi_nhan);
         self.t.cat[self.t.dang] = Some(cu);
         self.t.dang = i;
-        self.sau_doi_tab();
+        self.sau_doi_tab(c.moi_doc);
     }
 
     fn hien_tab(&mut self, cu: &Loi, da_luu: Option<PathBuf>, lo_tt: Option<qc::ThongTinLo>, k: Khung, nhan: String) {
@@ -129,13 +135,18 @@ impl App {
         }
     }
 
-    fn sau_doi_tab(&mut self) {
+    /// `moi_doc`: tab vừa có trang OCR xong lúc bị che, nên mở luôn chỗ cần soát đầu tiên.
+    fn sau_doi_tab(&mut self, moi_doc: bool) {
         let q = self.l.tim_chu.clone();
         dat_chu(self.tim, &q);
         if self.kieu_khung == Khung::Lo {
             self.nap_lo();
         }
-        if self.kieu_khung == Khung::Soat {
+        let soat = self.kieu_khung == Khung::Soat;
+        if soat {
+            if moi_doc {
+                self.l.soat_ke();
+            }
             self.nap_soat();
         }
         self.xep();
@@ -145,7 +156,8 @@ impl App {
         }
         self.cap_nhat();
         self.nhan_nen();
-        unsafe { SetFocus(if self.xem_chu { self.van } else { self.xem }) };
+        let toi = if self.xem_chu { self.van } else if soat && moi_doc && self.l.soat.is_some() { self.soat[2] } else { self.xem };
+        unsafe { SetFocus(toi) };
         ve_lai(self.t.h);
     }
 
@@ -196,6 +208,7 @@ impl App {
         if self.l.che_do != CheDo::Xem {
             self.dat_che_do(CheDo::Xem);
         }
+        let mut moi_doc = false;
         if self.t.cat.len() == 1 {
             let bao = self.chinh as usize;
             let moi = self.l.tab_moi(move || unsafe {
@@ -212,10 +225,11 @@ impl App {
             let cu = self.cat_di(c.l);
             self.l.theo(&cu.l);
             self.hien_tab(&cu.l, c.da_luu, c.lo_tt, c.kieu_khung, c.loi_nhan);
+            moi_doc = c.moi_doc;
             self.t.cat.remove(i);
             self.t.dang = if ke > i { i } else { ke };
         }
-        self.sau_doi_tab();
+        self.sau_doi_tab(moi_doc);
     }
 
     // ---- Vẽ và bấm ----

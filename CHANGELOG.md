@@ -1,5 +1,10 @@
 # Thay đổi
 
+## 1.6.1 - 2026-12-28
+- Sửa: chuyển sang tab khác khi đang OCR rồi quay lại thì thanh trạng thái vẫn ghi "Đang OCR" dù đã xong, và khung Soát chữ không hiện từ cần soát.
+- Sửa: chữ dòng dưới của nút bị cắt chân ở tỉ lệ màn hình 150%.
+- Sửa: vệt trắng ở tiêu đề danh sách Xử lý hàng loạt khi dùng giao diện tối.
+
 ## 1.6.0 - 2026-12-28
 - Giao diện mới dạng ribbon, vẫn là Win32 thuần: 5 tab Tệp, Trang chủ, Chỉnh sửa, Xem và trang, OCR và công cụ. Thu gọn được bằng Ctrl+F1.
 - Thêm chế độ sáng và tối, app nhớ lựa chọn. Trang PDF giữ nguyên màu.

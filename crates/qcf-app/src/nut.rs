@@ -206,6 +206,12 @@ pub unsafe fn ve(d: &DRAWITEMSTRUCT, nen: Mau, dpi: i32, font: HFONT, font_dam: 
         let mut t = [0u16; 200];
         let dai = GetWindowTextW(d.hwndItem, t.as_mut_ptr(), 200);
         let cu = SelectObject(d.hDC, phong);
+        if n.dang == Dang::Lon {
+            // Hai dòng chữ phải nằm trọn trong nút, dù font cao hơn ở tỉ lệ màn hình lớn
+            let mut t: TEXTMETRICW = std::mem::zeroed();
+            GetTextMetricsW(d.hDC, &mut t);
+            khung.top = khung.top.min(h - 2 * t.tmHeight - 1).max(0);
+        }
         SetBkMode(d.hDC, TRANSPARENT as _);
         SetTextColor(d.hDC, mau_gdi(mau_chu));
         DrawTextW(d.hDC, t.as_ptr(), dai, &mut khung, can | DT_HIDEPREFIX | DT_END_ELLIPSIS);

@@ -34,7 +34,17 @@ impl App {
         self.dong_bo_hang();
     }
 
+    /// Cột trạng thái rộng hết danh sách, để không hở phần tiêu đề mà Windows luôn vẽ màu trắng.
+    pub(super) fn co_cot_hang(&self) {
+        let ds = self.h.o[5];
+        unsafe {
+            let dau = SendMessageW(ds, LVM_GETCOLUMNWIDTH, 0, 0) as i32;
+            SendMessageW(ds, LVM_SETCOLUMNWIDTH, 1, (vung(ds).0 - dau).max(self.px(120)) as LPARAM);
+        }
+    }
+
     pub(super) fn dong_bo_hang(&self) {
+        self.co_cot_hang();
         let chay = self.h.chay.is_some();
         dat_chu(self.h.o[6], if chay { "Dừng" } else { "Bắt đầu" });
         for i in [1, 2, 4] {
@@ -109,7 +119,7 @@ impl App {
 
     pub(super) fn het_hang(&mut self, so: usize, huy: bool) {
         let tong = self.h.chay.take().map_or(0, |v| v.len());
-        self.loi_nhan = format!("{} {so}/{tong} file. Bấm đúp vào file đã xong để mở", if huy { "Đã dừng, đã lưu" } else { "Xử lý hàng loạt xong, đã lưu" });
+        self.nhan(&format!("{} {so}/{tong} file. Bấm đúp vào file đã xong để mở", if huy { "Đã dừng, đã lưu" } else { "Xử lý hàng loạt xong, đã lưu" }));
         self.dong_bo_hang();
         self.cap_nhat();
     }
