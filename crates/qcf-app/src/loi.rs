@@ -1,12 +1,12 @@
 //! Trạng thái tài liệu đang mở và mọi thao tác, không dính tới cửa sổ. Tọa độ trang tính bằng điểm (1/72 inch).
-use crate::{hinh::to_net, nen::{Anh, Loai, Nen, Tin}};
+use crate::{hinh::{mau, to_net}, nen::{Anh, Loai, Nen, Tin}};
 use anyhow::{anyhow, bail, Context, Result};
 use image::RgbImage;
 use qcf_export::{bo_cuc, qc, so_sanh::Ben, tim::Kim, trang as doc_trang, Khoi};
 use qcf_image::tep::cac_trang;
 use qcf_ocr::{chu::TuDien, Hop, KetQuaTrang, Tu};
 use qcf_pdf::{sua::{DoanSua, DoiKieu, Kieu}, ve::{Hinh, NetVe}, BaoCao, CanMatKhau, Pdf, TaiLieu};
-use std::{cell::Cell, collections::HashMap, path::{Path, PathBuf}, rc::Rc, time::{Duration, Instant}};
+use std::{cell::Cell, collections::HashMap, path::{Path, PathBuf}, rc::Rc, sync::atomic::{AtomicU32, Ordering::Relaxed}, time::{Duration, Instant}};
 
 pub const KHE: i32 = 12;
 const SO_HOAN_TAC: usize = 10;
@@ -22,6 +22,9 @@ const KE_TOI_DA: u64 = 8_000_000;
 /// Ghép ảnh vào PDF: cứ chừng này trang thì nén một lần cho đỡ RAM.
 const SO_ANH_GIU: usize = 4;
 const SO_ANH_NHO: usize = 200;
+
+/// Mã trang cấp chung cho mọi tài liệu đang mở, để kết quả OCR không lạc sang tài liệu khác.
+static MA: AtomicU32 = AtomicU32::new(0);
 
 #[derive(Clone)]
 pub struct TrangMo {
@@ -54,6 +57,7 @@ struct AnhTrang {
     d: Vec<u8>,
     /// Trang đã sửa sau khi vẽ: tạm hiện cho tới khi có hình mới.
     cu: bool,
+    xoay: u8,
 }
 
 /// Lượt tìm đang chạy: đã xét `k` trang, tính vòng từ trang `tu`.
@@ -124,7 +128,19 @@ pub enum DangSua {
     Them(f32, f32),
 }
 
+/// Dòng ngăn trước mỗi trang khi xem dạng chữ.
+pub fn dau_trang(i: usize) -> String {
+    format!("──────── Trang {} ────────", i + 1)
+}
+
+/// Hai đường dẫn chỉ cùng một file.
+pub fn cung_tep(a: &Path, b: &Path) -> bool {
+    a == b || matches!((std::fs::canonicalize(a), std::fs::canonicalize(b)), (Ok(a), Ok(b)) if a == b)
+}
+
 pub struct Loi {
+    /// Số riêng của tài liệu trong lần chạy app này, khác 0.
+    pub so: u32,
     pub pdf: Pdf,
     pub td: TuDien,
     pub td_tep: PathBuf,
@@ -133,6 +149,8 @@ pub struct Loi {
     pub nguon: Vec<PathBuf>,
     pub trang: Vec<TrangMo>,
     pub zoom: f32,
+    /// Số lần xoay phải 90 độ khi hiện lên màn hình. File không đổi.
+    pub xoay_xem: u8,
     /// Đang để vừa bề ngang: đổi cỡ khung thì tự khớp lại.
     pub vua: bool,
     pub cx: i32,
@@ -251,9 +269,35 @@ impl Loi {
     /// `bao` được gọi ở luồng nền khi có tin cho `nhan_nen`.
     pub fn moi(pdf: Pdf, td_tep: PathBuf, bao: impl Fn() + Send + 'static) -> Self {
         Self {
-            pdf, td: TuDien::doc(&td_tep), td_tep, tl: None, nguon: vec![], trang: vec![], zoom: 1.0, vua: true, cx: 0, cy: 0, vw: 800, vh: 600, kho: vec![], nho: vec![], anh_soat: None, soat_can: None, nen: Rc::new(Nen::moi(bao)), moi: Moi::default(), loai_con: 0, dpi_thap: None, do_tim: None, dem: vec![], xuong: true, cy_cu: 0, hoan_tac: vec![],
+            so: MA.fetch_add(1, Relaxed) + 1, pdf, td: TuDien::doc(&td_tep), td_tep, tl: None, nguon: vec![], trang: vec![], zoom: 1.0, xoay_xem: 0, vua: true, cx: 0, cy: 0, vw: 800, vh: 600, kho: vec![], nho: vec![], anh_soat: None, soat_can: None, nen: Rc::new(Nen::moi(bao)), moi: Moi::default(), loai_con: 0, dpi_thap: None, do_tim: None, dem: vec![], xuong: true, cy_cu: 0, hoan_tac: vec![],
             ma_moi: 0, soat: None, tim_chu: String::new(), tim: vec![], tim_vt: 0, da_doi: false, che_do: CheDo::Xem, sua: None, doi_kieu: DoiKieu::default(), kieu_them: Kieu::default(), mau_ve: [220, 38, 38], day_ve: 2.0, mau_to: [255, 236, 92], net: None, net_cho: vec![], so_net: 0, keo: None, nhac: vec![], mat_khau: HashMap::new(),
         }
+    }
+
+    /// Tài liệu trống cho tab mới, dùng chung từ điển, mật khẩu đã gõ và lựa chọn màu, nét với tab này.
+    pub fn tab_moi(&self, bao: impl Fn() + Send + 'static) -> Self {
+        let mut m = Self::moi(self.pdf.clone(), self.td_tep.clone(), bao);
+        m.theo(self);
+        (m.vw, m.vh) = (self.vw, self.vh);
+        m
+    }
+
+    /// Lấy những thứ dùng chung từ tab vừa rời.
+    pub fn theo(&mut self, c: &Self) {
+        self.td = c.td.clone();
+        self.mat_khau.extend(c.mat_khau.iter().map(|(p, m)| (p.clone(), m.clone())));
+        (self.kieu_them, self.mau_ve, self.day_ve, self.mau_to) = (c.kieu_them, c.mau_ve, c.day_ve, c.mau_to);
+    }
+
+    /// Tab bị che: nhả ảnh trang khỏi RAM, khi xem lại sẽ vẽ lại.
+    pub fn nghi(&mut self) {
+        self.kho = vec![];
+        self.dem = vec![];
+        (self.anh_soat, self.net, self.keo) = (None, None, None);
+    }
+
+    fn cap_ma(&mut self) {
+        self.ma_moi = MA.fetch_add(1, Relaxed) + 1;
     }
 
     // ---- Mở và lưu ----
@@ -318,7 +362,7 @@ impl Loi {
         (0..t.so_trang())
             .map(|i| {
                 let (rong, cao) = t.co_trang(i)?;
-                self.ma_moi += 1;
+                self.cap_ma();
                 let kq = doc_trang::kq_da_luu(t, i);
                 Ok(TrangMo::moi(self.ma_moi, rong, cao, kq))
             })
@@ -355,6 +399,7 @@ impl Loi {
         self.moi.loai = ds.is_empty();
         self.nen.phan_loai(ds);
         self.hoan_tac.clear();
+        self.xoay_xem = 0;
         (self.cx, self.cy, self.soat, self.da_doi, self.che_do, self.sua) = (0, 0, None, doi, CheDo::Xem, None);
         self.tim.clear();
         (self.net, self.net_cho) = (None, vec![]);
@@ -457,19 +502,60 @@ impl Loi {
 
     // ---- Khung nhìn ----
 
+    /// Bề rộng, bề cao của trang như đang hiện, tính bằng điểm.
+    fn co_xem(&self, t: &TrangMo) -> (f32, f32) {
+        if self.xoay_xem % 2 == 1 { (t.cao, t.rong) } else { (t.rong, t.cao) }
+    }
+
+    /// Điểm trên trang thành điểm trên trang đang hiện.
+    fn ra_xem(&self, i: usize, (x, y): (f32, f32)) -> (f32, f32) {
+        let t = &self.trang[i];
+        match self.xoay_xem {
+            1 => (t.cao - y, x),
+            2 => (t.rong - x, t.cao - y),
+            3 => (y, t.rong - x),
+            _ => (x, y),
+        }
+    }
+
+    /// Ngược lại của `ra_xem`.
+    fn tu_xem(&self, i: usize, (x, y): (f32, f32)) -> (f32, f32) {
+        let t = &self.trang[i];
+        match self.xoay_xem {
+            1 => (y, t.cao - x),
+            2 => (t.rong - x, t.cao - y),
+            3 => (t.rong - y, x),
+            _ => (x, y),
+        }
+    }
+
+    /// Xoay cách hiện mọi trang, không đổi file. Giữ trang đang xem.
+    pub fn xoay_hien(&mut self, phan_tu: i32) {
+        let i = self.trang_dang_xem();
+        self.xoay_xem = (self.xoay_xem as i32 + phan_tu).rem_euclid(4) as u8;
+        if self.trang.is_empty() {
+            return;
+        }
+        if self.vua {
+            self.vua_ngang();
+        }
+        self.toi_trang(i);
+    }
+
     pub fn khung(&self, i: usize) -> (i32, i32, i32, i32) {
         // (x, y, rộng, cao) theo điểm ảnh, gốc ở đầu tài liệu
-        let y: i32 = self.trang[..i].iter().map(|t| (t.cao * self.zoom) as i32 + KHE).sum::<i32>() + KHE;
-        let (w, h) = ((self.trang[i].rong * self.zoom) as i32, (self.trang[i].cao * self.zoom) as i32);
+        let y: i32 = self.trang[..i].iter().map(|t| (self.co_xem(t).1 * self.zoom) as i32 + KHE).sum::<i32>() + KHE;
+        let (w, h) = self.co_xem(&self.trang[i]);
+        let (w, h) = ((w * self.zoom) as i32, (h * self.zoom) as i32);
         (((self.rong_tong().max(self.vw) - w) / 2).max(KHE), y, w, h)
     }
 
     pub fn rong_tong(&self) -> i32 {
-        self.trang.iter().map(|t| (t.rong * self.zoom) as i32).max().unwrap_or(0) + KHE * 2
+        self.trang.iter().map(|t| (self.co_xem(t).0 * self.zoom) as i32).max().unwrap_or(0) + KHE * 2
     }
 
     pub fn cao_tong(&self) -> i32 {
-        self.trang.iter().map(|t| (t.cao * self.zoom) as i32 + KHE).sum::<i32>() + KHE
+        self.trang.iter().map(|t| (self.co_xem(t).1 * self.zoom) as i32 + KHE).sum::<i32>() + KHE
     }
 
     pub fn chan_cuon(&mut self) {
@@ -490,7 +576,7 @@ impl Loi {
                 break;
             }
             n += 1;
-            mep += (t.cao * self.zoom) as i32 + KHE;
+            mep += (self.co_xem(t).1 * self.zoom) as i32 + KHE;
         }
         n.max(1) - 1
     }
@@ -518,7 +604,7 @@ impl Loi {
 
     pub fn vua_ngang(&mut self) {
         self.vua = true;
-        if let Some(r) = self.trang.iter().map(|t| t.rong).reduce(f32::max) {
+        if let Some(r) = self.trang.iter().map(|t| self.co_xem(t).0).reduce(f32::max) {
             // Giữ chỗ đang đọc ở mép trên khung nhìn
             let (i, _, y) = self.diem_gan(0, 0);
             self.zoom = ((self.vw - KHE * 2) as f32 / r).clamp(0.2, 6.0);
@@ -528,6 +614,7 @@ impl Loi {
         }
     }
 
+    /// Trang gần điểm (x, y) nhất và vị trí trên trang đang hiện.
     fn diem_gan(&self, x: i32, y: i32) -> (usize, f32, f32) {
         let (x, y) = (x + self.cx, y + self.cy);
         let i = self.trang_o(y + KHE);
@@ -541,6 +628,7 @@ impl Loi {
             return None;
         }
         let (i, px, py) = self.diem_gan(x, y);
+        let (px, py) = self.tu_xem(i, (px, py));
         let t = &self.trang[i];
         (px >= 0.0 && py >= 0.0 && px < t.rong && py < t.cao).then_some((i, px, py))
     }
@@ -549,7 +637,8 @@ impl Loi {
     pub fn hop_man(&self, i: usize, h: Hop) -> [i32; 4] {
         let k = self.khung(i);
         let f = |v: f32| (v * self.zoom).round() as i32;
-        [f(h[0]) + k.0 - self.cx, f(h[1]) + k.1 - self.cy, f(h[2]) + k.0 - self.cx, f(h[3]) + k.1 - self.cy]
+        let (a, b) = (self.ra_xem(i, (h[0], h[1])), self.ra_xem(i, (h[2], h[3])));
+        [f(a.0.min(b.0)) + k.0 - self.cx, f(a.1.min(b.1)) + k.1 - self.cy, f(a.0.max(b.0)) + k.0 - self.cx, f(a.1.max(b.1)) + k.1 - self.cy]
     }
 
     pub fn hien_hop(&mut self, i: usize, h: Hop) {
@@ -584,7 +673,7 @@ impl Loi {
         let z = (rh as f32 / (c * 1.7).max(1.0)).min(rw as f32 / (w * 1.15).max(1.0)).clamp(0.5, 8.0);
         let (x, y) = (((h[0] + h[2]) / 2.0 * z - rw as f32 / 2.0) as i32, ((h[1] + h[3]) / 2.0 * z - rh as f32 / 2.0) as i32);
         let (rw, rh) = (rw.max(1), rh.max(1));
-        let a = Anh { loai: Loai::Soat, ma: t.ma, i, rong: ((t.rong * z) as u32).max(1), cao: ((t.cao * z) as u32).max(1), x, y, w: rw as u32, h: rh as u32 };
+        let a = Anh { loai: Loai::Soat, ma: t.ma, i, rong: ((t.rong * z) as u32).max(1), cao: ((t.cao * z) as u32).max(1), x, y, w: rw as u32, h: rh as u32, xoay: 0 };
         if let Some((k, d)) = &self.anh_soat {
             if *k == a {
                 return (!d.is_empty()).then(|| (rw, rh, d.clone()));
@@ -593,7 +682,7 @@ impl Loi {
         self.soat_can = Some(a);
         self.xin_ve();
         let mut d = vec![255u8; (rw * rh * 4) as usize];
-        if let Some(k) = self.kho.iter().find(|k| k.ma == a.ma && !k.cu) {
+        if let Some(k) = self.kho.iter().find(|k| k.ma == a.ma && !k.cu && k.xoay == 0) {
             dan(&mut d, rw, rh, k, (-x, -y, a.rong as i32, a.cao as i32));
         }
         Some((rw, rh, d))
@@ -617,7 +706,7 @@ impl Loi {
             let hien = self.trang_hien();
             let anh = |i: usize| {
                 let k = self.khung(i);
-                Anh::trang(Loai::Trang, self.trang[i].ma, i, k.2.max(1) as u32, k.3.max(1) as u32)
+                Anh { xoay: self.xoay_xem, ..Anh::trang(Loai::Trang, self.trang[i].ma, i, k.2.max(1) as u32, k.3.max(1) as u32) }
             };
             let nhe = |a: &Anh| a.w as u64 * a.h as u64 <= KE_TOI_DA;
             // Chỉ giữ ảnh của trang đang thấy và trang kề, để RAM không tăng theo số trang
@@ -629,7 +718,7 @@ impl Loi {
             ds.extend(self.soat_can);
             ds.extend(ke);
             self.kho.retain(|k| giu.contains(&k.ma));
-            ds.retain(|a| a.loai != Loai::Trang || !self.kho.iter().any(|k| k.ma == a.ma && !k.cu && (k.w, k.h) == (a.w, a.h)));
+            ds.retain(|a| a.loai != Loai::Trang || !self.kho.iter().any(|k| k.ma == a.ma && !k.cu && (k.w, k.h, k.xoay) == (a.w, a.h, a.xoay)));
             ds
         });
     }
@@ -641,7 +730,7 @@ impl Loi {
                 Loai::Trang => {
                     self.net_cho.retain(|n| n.0 != a.ma);
                     self.kho.retain(|k| k.ma != a.ma);
-                    self.kho.push(AnhTrang { ma: a.ma, w: a.w, h: a.h, d, cu: false });
+                    self.kho.push(AnhTrang { ma: a.ma, w: a.w, h: a.h, d, cu: false, xoay: a.xoay });
                     self.moi.trang |= self.trang_hien().iter().any(|&i| self.trang[i].ma == a.ma);
                 }
                 Loai::Nho => {
@@ -649,7 +738,7 @@ impl Loi {
                     if self.nho.len() >= SO_ANH_NHO {
                         self.nho.remove(0);
                     }
-                    self.nho.push(AnhTrang { ma: a.ma, w: a.w, h: a.h, d, cu: false });
+                    self.nho.push(AnhTrang { ma: a.ma, w: a.w, h: a.h, d, cu: false, xoay: a.xoay });
                     self.moi.nho.push(a.ma);
                 }
                 Loai::Soat => {
@@ -699,9 +788,9 @@ impl Loi {
         let mut a = std::mem::take(&mut self.dem);
         a.clear();
         a.resize((vw * vh * 4) as usize, 255);
-        // Nền xám xanh nhạt quanh trang
+        let (nen, vien) = (mau().xem, mau().vien_o);
         for p in a.chunks_exact_mut(4) {
-            p[..3].copy_from_slice(&[236, 229, 222]);
+            p[..3].copy_from_slice(&[nen[2], nen[1], nen[0]]);
         }
         if self.tl.is_none() {
             self.dem = a;
@@ -713,7 +802,7 @@ impl Loi {
         self.xin_ve();
         let hien = self.trang_hien();
         let het = Instant::now() + CHO_VE;
-        while hien.iter().any(|&i| !self.kho.iter().any(|k| k.ma == self.trang[i].ma)) {
+        while hien.iter().any(|&i| !self.kho.iter().any(|k| k.ma == self.trang[i].ma && k.xoay == self.xoay_xem)) {
             let con = het.saturating_duration_since(Instant::now());
             let Some(t) = (!con.is_zero()).then(|| self.nen.cho(con)).flatten() else { break };
             self.nhan(t);
@@ -723,7 +812,7 @@ impl Loi {
         for &i in &hien {
             let (kx, ky, w, h) = self.khung(i);
             let o = (kx - self.cx, ky - self.cy, w.max(1), h.max(1));
-            match self.kho.iter().find(|k| k.ma == self.trang[i].ma) {
+            match self.kho.iter().find(|k| k.ma == self.trang[i].ma && k.xoay == self.xoay_xem) {
                 Some(k) => dan(&mut a, vw, vh, k, o),
                 None => {
                     let (x0, x1) = (o.0.clamp(0, vw), (o.0 + o.2).clamp(0, vw));
@@ -737,7 +826,7 @@ impl Loi {
         for &i in &hien {
             let k = self.khung(i);
             let (x, y) = (k.0 - self.cx, k.1 - self.cy);
-            b.vien([x - 1, y - 1, x + k.2 + 1, y + k.3 + 1], [214, 203, 192], 1);
+            b.vien([x - 1, y - 1, x + k.2 + 1, y + k.3 + 1], [vien[2], vien[1], vien[0]], 1);
         }
         for &i in &hien {
             if let Some(k) = self.trang[i].kq.as_ref().filter(|_| self.trang[i].ocr) {
@@ -779,7 +868,10 @@ impl Loi {
                 continue;
             }
             let k = self.khung(i);
-            let man = |p: (f32, f32)| (p.0 * self.zoom + (k.0 - self.cx) as f32, p.1 * self.zoom + (k.1 - self.cy) as f32);
+            let man = |p: (f32, f32)| {
+                let p = self.ra_xem(i, p);
+                (p.0 * self.zoom + (k.0 - self.cx) as f32, p.1 * self.zoom + (k.1 - self.cy) as f32)
+            };
             let ds: Vec<Vec<(f32, f32)>> = n.gap().into_iter().map(|v| v.into_iter().map(man).collect()).collect();
             to_net(b.a, vw, vh, &ds, n.day * self.zoom / 2.0, [l, g, r]);
         }
@@ -815,7 +907,7 @@ impl Loi {
             self.doi_ban();
             let (rong, cao) = co?;
             // Mã mới: ảnh trang và việc OCR của chiều cũ không còn dùng được
-            self.ma_moi += 1;
+            self.cap_ma();
             // Các nét vẽ sau bản lưu gần nhất phải theo mã mới của trang thì mới hoàn tác được
             for l in self.hoan_tac.iter_mut().rev().take_while(|l| l.net.is_some()) {
                 l.net = l.net.map(|(m, so)| (if m == ma { self.ma_moi } else { m }, so));
@@ -872,6 +964,21 @@ impl Loi {
         self.nap_bang(i)?;
         let k = self.trang[i].kq.as_ref().context("Trang này là bản quét chưa đọc chữ. Hãy bấm OCR trước.")?;
         Ok(qcf_export::thanh_txt(&[bo_cuc(k)]))
+    }
+
+    /// Cả tài liệu dưới dạng chữ thuần, để xem chứ không sửa. Trang quét chưa OCR thì ghi rõ.
+    pub fn toan_van(&mut self) -> Result<String> {
+        let mut s = String::new();
+        for i in 0..self.trang.len() {
+            self.nap_bang(i)?;
+            s += &format!("{}{}\n\n", if i > 0 { "\n\n" } else { "" }, dau_trang(i));
+            match &self.trang[i].kq {
+                Some(k) if !k.tu.is_empty() => s += qcf_export::thanh_txt(&[bo_cuc(k)]).trim_end(),
+                Some(_) => s += "(Trang không có chữ)",
+                None => s += "(Trang quét chưa đọc chữ. Bấm OCR để đọc.)",
+            }
+        }
+        Ok(s)
     }
 
     // ---- Tìm ----
@@ -1174,7 +1281,7 @@ impl Loi {
             for &i in ds {
                 // Vị trí chữ không còn đúng sau khi xoay: trang quét phải OCR lại
                 let (rong, cao) = s.tl.as_ref().unwrap().co_trang(i)?;
-                s.ma_moi += 1;
+                s.cap_ma();
                 s.trang[i] = TrangMo::moi(s.ma_moi, rong, cao, None);
             }
             s.soat = None;
@@ -1388,7 +1495,8 @@ impl Loi {
     /// Điểm (x, y) của khung nhìn thành tọa độ trên trang `i`, kéo ra ngoài thì lấy ở mép trang.
     pub fn diem_trong(&self, i: usize, x: i32, y: i32) -> (f32, f32) {
         let k = self.khung(i);
-        (((x + self.cx - k.0) as f32 / self.zoom).clamp(0.0, self.trang[i].rong), ((y + self.cy - k.1) as f32 / self.zoom).clamp(0.0, self.trang[i].cao))
+        let (x, y) = self.tu_xem(i, ((x + self.cx - k.0) as f32 / self.zoom, (y + self.cy - k.1) as f32 / self.zoom));
+        (x.clamp(0.0, self.trang[i].rong), y.clamp(0.0, self.trang[i].cao))
     }
 
     pub fn dang_ve(&self) -> bool {
@@ -1524,7 +1632,7 @@ impl Loi {
                 k
             });
             // Mã mới: kết quả OCR đang chạy dở của trang cũ không được đưa chữ đã xóa trở lại
-            s.ma_moi += 1;
+            s.cap_ma();
             s.trang[i] = TrangMo::moi(s.ma_moi, s.trang[i].rong, s.trang[i].cao, kq);
             s.soat = None;
             Ok(())
@@ -1965,6 +2073,60 @@ pub(crate) mod kiem {
         assert!(l.da_doi && l.trang.len() == 2, "phải nhắc lưu bản đã cứu");
         assert!(n.len() == 1 && n[0].contains("Tải dở.pdf") && n[0].contains("2 trang") && n[0].contains("thứ tự"), "{n:?}");
         assert_eq!(std::fs::read(&q).unwrap(), h);
+    }
+
+    #[test]
+    fn xoay_cach_xem_khong_doi_file() {
+        let (mut l, _) = mo_mau("xoay_xem");
+        let co = (l.trang[0].rong, l.trang[0].cao);
+        let hop = [50.0, 80.0, 200.0, 100.0];
+        for k in 1..=4u8 {
+            l.xoay_hien(1);
+            assert_eq!(l.xoay_xem, k % 4);
+            let f = l.khung(0);
+            assert_eq!(f.2 > f.3, k % 2 == 1);
+            let m = l.hop_man(0, hop);
+            assert!(m[0] < m[2] && m[1] < m[3]);
+            // Từ màn hình về trang phải ra đúng chỗ cũ
+            let (_, x, y) = l.diem((m[0] + m[2]) / 2, (m[1] + m[3]) / 2).unwrap();
+            assert!((x - 125.0).abs() < 2.0 && (y - 90.0).abs() < 2.0, "xoay {k}: {x} {y}");
+        }
+        l.xoay_hien(-1);
+        assert_eq!(l.xoay_xem, 3);
+        assert_eq!((l.trang[0].rong, l.trang[0].cao), co);
+        assert!(!l.da_doi);
+    }
+
+    #[test]
+    fn hinh_xoay_dung_chieu() {
+        // Ảnh 2 x 3: ô (x, y) mang số y * 2 + x
+        let d: Vec<u8> = (0..6u8).flat_map(|v| [v; 4]).collect();
+        let so = |d: Vec<u8>| d.chunks(4).map(|c| c[0]).collect::<Vec<_>>();
+        assert_eq!(so(crate::nen::xoay_anh(d.clone(), 2, 3, 1)), [4, 2, 0, 5, 3, 1]);
+        assert_eq!(so(crate::nen::xoay_anh(d.clone(), 2, 3, 2)), [5, 4, 3, 2, 1, 0]);
+        assert_eq!(so(crate::nen::xoay_anh(d, 2, 3, 3)), [1, 3, 5, 0, 2, 4]);
+    }
+
+    #[test]
+    fn hai_tab_khong_trung_ma_trang() {
+        let (mut a, _) = mo_mau("tab_a");
+        a.day_ve = 5.0;
+        let p = a.nguon[0].clone();
+        let mut b = a.tab_moi(|| {});
+        b.mo(&p).unwrap();
+        assert_eq!(b.day_ve, 5.0);
+        assert!(a.trang.iter().all(|x| b.trang.iter().all(|y| x.ma != y.ma)));
+    }
+
+    #[test]
+    fn toan_van_ghi_ro_trang_chua_ocr() {
+        let (mut l, _) = mo_mau("toan_van");
+        let s = l.toan_van().unwrap();
+        assert_eq!(s.matches("──── Trang").count(), l.trang.len());
+        assert!(s.contains("chưa đọc chữ"), "{s}");
+        let ma = l.trang[0].ma;
+        l.nhan_kq(ma, kq(&[("xin", false), ("chào", false)]));
+        assert!(l.toan_van().unwrap().contains("xin chào"));
     }
 
     #[test]

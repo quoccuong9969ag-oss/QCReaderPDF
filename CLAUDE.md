@@ -27,8 +27,9 @@ Người dùng không biết lập trình: báo cáo bằng tiếng Việt, ng�
 - Kiểm tra giấy phép của mọi thư viện và model trước khi thêm.
 
 ## Giao diện
-- Một cửa sổ, Win32 thuần. Hàng nút trên cùng có biểu tượng kèm chữ; thanh thứ hai (kiểu chữ, vẽ, highlight) chỉ hiện khi đang dùng. Không ribbon, không hiệu ứng.
-- Biểu tượng vẽ bằng mã trong `hinh.rs`, không kèm file ảnh hay font biểu tượng. Nút tự vẽ ở `nut.rs`, thanh thứ hai ở `cua_so/thanh.rs`.
+- Một cửa sổ, Win32 thuần, không hiệu ứng. Ribbon thấp gồm 5 tab (Cường duyệt mẫu 28/12/2026), nút có biểu tượng kèm chữ và giãn kín bề ngang; thanh kiểu chữ, vẽ, highlight chỉ hiện khi đang dùng. Mỗi file là một tab.
+- Có chế độ sáng và tối. Chỉ đổi màu giao diện, trang PDF giữ nguyên màu. Màu lấy từ `hinh::mau()`, không ghi thẳng trong mã.
+- Biểu tượng vẽ bằng mã trong `hinh.rs`, không kèm file ảnh hay font biểu tượng. Nút tự vẽ ở `nut.rs`, ribbon ở `cua_so/ruy.rs`, tab file ở `cua_so/tep.rs`, xử lý hàng loạt và xem dạng chữ ở `cua_so/hang.rs`, thanh thứ hai ở `cua_so/thanh.rs`.
 - Không thêm thư viện giao diện. OCR chạy ở luồng riêng, có tiến độ và nút Hủy.
 
 ## Git trong lúc làm
